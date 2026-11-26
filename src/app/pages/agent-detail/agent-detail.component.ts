@@ -27,6 +27,7 @@ import { mergeFieldLines } from '../../utils/merge-fields';
 import { toDoc, fromDoc } from '../../utils/prompt-doc';
 import { fmtAgo } from '../../utils/format';
 import { CALL_STATUSES, statusHover } from '../../utils/status';
+import { copyText } from '../../utils/clipboard';
 
 const IN_COLS = '1.4fr 130px 130px 1.4fr 90px 36px';
 const OUT_COLS = '1fr 1fr 110px 1.2fr 1.4fr 50px 36px';
@@ -268,6 +269,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
 
   safetyModal = signal<'pii' | 'guardrails' | null>(null);
   goalsOpen = signal(false);
+  goalsTab = signal<'call' | 'campaign'>('call');
   callGoalsCount = computed(() => (this.rules().goal_config?.call_goals || []).filter((g) => g.enabled !== false).length);
   campaignGoalsCount = computed(() => (this.rules().goal_config?.campaign_goals || []).filter((g) => g.enabled !== false).length);
   kb = signal<{ id: string; name: string; status: string; usage_30d: { files: number; texts: number; urls: number } }>({
@@ -637,13 +639,13 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     const n = (kind === 'input' ? this.inputs() : this.outputs()).length - limit;
     return n > 0 ? n : 0;
   }
-  /** Short dial label for the compact canvas card — prefer the phone number. */
+  /** Dial label for the compact canvas card — show both flow name and phone number. */
   dialCanvasLabel(): string {
     const name = this.settings().ozonetel_campaign || '';
     const did = this.flowInfo()?.did || '';
     if (!name && !did) return 'Pick a line';
-    if (did) return String(did);
-    return name;
+    if (name && did) return `${name} · ${did}`;
+    return String(did || name);
   }
   typeGlyph(type: string): string { return TYPE_GLYPH[type] || 'T'; }
   addInputOfType(type: string): void {
@@ -1048,14 +1050,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   async copySection(i: number, sec: any): Promise<void> {
     const text = this.sectionText(sec);
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
-    }
+    if (!(await copyText(text))) return;
     this.copied.set(i);
     clearTimeout(this.copiedTimer);
     this.copiedTimer = setTimeout(() => this.copied.set(null), 1400);
@@ -1135,12 +1130,14 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   patchRetry(c: any): void { this.rules.update((r) => ({ ...r, retry: { ...r.retry, ...c } })); }
   protected readonly Math = Math;
   readonly waitModes: { key: WaitMode; label: string; hint: string }[] = [
-    { key: 'static', label: 'Same each time', hint: 'The same wait before every retry' },
-    { key: 'linear', label: 'Grows evenly', hint: 'Each wait is longer by the starting wait' },
-    { key: 'exponential', label: 'Doubles', hint: 'Each wait is twice the one before' },
+    { key: 'static', label: 'Straight', hint: 'Same wait before every retry' },
+    { key: 'linear', label: 'Inclined', hint: 'Grows evenly per retry' },
+    { key: 'exponential', label: 'Curved', hint: 'Doubles on each retry' },
   ];
   retryMode = computed<WaitMode>(() => this.rules().retry.mode || 'static');
   retryCount = computed(() => this.rules().retry.retries ?? 0);
+  retryEnabled = computed(() => this.retryCount() > 0);
+  lastNonZeroRetries = signal(3);
   retryError = signal('');
   /** Minutes before each retry: static 30,30,30; linear 30,60,90; exponential 30,60,120. */
   retryWaits = computed(() => {
@@ -1153,24 +1150,28 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     const h = Math.floor(mins / 60), m = mins % 60;
     return m ? `${h}h ${m}m` : `${h}h`;
   }
-  retryTimeline = computed(() => {
+  retryOneLine = computed(() => {
     const waits = this.retryWaits();
-    const steps: { step: number; label: string; gapLabel: string; totalLabel: string }[] = [
-      { step: 0, label: 'Dial 1', gapLabel: '', totalLabel: '0m' },
-    ];
-    let cum = 0;
-    waits.forEach((w, i) => {
-      cum += w;
-      steps.push({ step: i + 1, label: `Retry ${i + 1}`, gapLabel: `+${this.fmtWait(w)}`, totalLabel: this.fmtWait(cum) });
-    });
-    return steps;
+    if (!waits.length) return 'Dial 1 (retries off)';
+    const parts = ['Dial 1', ...waits.map((w) => `+${this.fmtWait(w)}`)];
+    return `${parts.join(' → ')} (${waits.length} retr${waits.length === 1 ? 'y' : 'ies'})`;
   });
   waitModeHint = computed(() => this.waitModes.find((m) => m.key === this.retryMode())?.hint || '');
-  retrySummary = computed(() => this.retryCount() ? `${this.retryCount()} retr${this.retryCount() === 1 ? 'y' : 'ies'}, ${this.waitModes.find((m) => m.key === this.retryMode())?.label.toLowerCase()}` : 'No retries');
+  retrySummary = computed(() => this.retryCount() ? `${this.retryCount()} retr${this.retryCount() === 1 ? 'y' : 'ies'} · ${this.waitModes.find((m) => m.key === this.retryMode())?.label.toLowerCase()}` : 'Retries off');
   retryWaitsLine = computed(() => this.retryWaits().length ? `${this.retryWaits().join(', ')} minutes · ${this.retryTotal()} in total` : 'A contact is called once.');
+  toggleRetries(on: boolean): void {
+    if (!on) {
+      if (this.retryCount() > 0) this.lastNonZeroRetries.set(this.retryCount());
+      this.setRetries(0);
+    } else {
+      this.setRetries(Math.max(1, this.lastNonZeroRetries() || 3));
+    }
+  }
   setRetries(n: number): void {
-    if (n > 5) { this.retryError.set('At most 5 retries after the first call. Lower the number to save.'); this.patchRetry({ retries: 5 }); return; }
-    this.retryError.set(''); this.patchRetry({ retries: Math.max(0, Math.floor(n || 0)) });
+    if (n > 5) { this.retryError.set('At most 5 retries after the first call. Lower the number to save.'); this.lastNonZeroRetries.set(5); this.patchRetry({ retries: 5 }); return; }
+    const val = Math.max(0, Math.floor(n || 0));
+    if (val > 0) this.lastNonZeroRetries.set(val);
+    this.retryError.set(''); this.patchRetry({ retries: val });
   }
   patchTarget(c: any): void { this.rules.update((r) => ({ ...r, sync_target: { ...r.sync_target, ...c } })); }
   patchWhatsapp(c: Partial<WhatsappConfig>): void {
@@ -1388,14 +1389,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   async copyKbId(): Promise<void> {
     const id = this.kb().id;
     if (!id) return;
-    try {
-      await navigator.clipboard.writeText(id);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = id; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); } finally { document.body.removeChild(ta); }
-    }
+    if (!(await copyText(id))) return;
     this.kbCopied.set(true);
     clearTimeout(this.kbCopyTimer);
     this.kbCopyTimer = setTimeout(() => this.kbCopied.set(false), 1500);

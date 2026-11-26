@@ -8,6 +8,7 @@ import { fmtNum, fmtSecs } from '../../utils/format';
 import { setNoReplyUnder } from '../../utils/status';
 import { installDialogKeys } from '../../core/a11y/dialog-keys';
 import { PreviewBarComponent, PreviewBlockedComponent, previewAs, previewCan, previewMe, roleCan } from '../shared-screens/shared-screens';
+import { setPreviewAs } from '../shared-screens/preview';
 
 const NAV = [
   { to: '/overview', icon: 'overview', label: 'Overview', need: 'dashboard:view' },
@@ -151,8 +152,15 @@ export class ShellComponent implements OnInit, OnDestroy {
 
   /** ECH-26: users only look, campaign managers run campaigns, and only admins see agent setup, settings and telephony. */
   private readonly roleRule = effect(() => {
-    const admin = this.auth.canAdmin(); const run = this.auth.canRun();
-    roleCan.set((need) => admin || need.split('|').some((alt) => { const [m, a = 'view'] = alt.split(':'); if (['agents', 'settings', 'people', 'telephony', 'data'].includes(m)) return false; return a === 'view' || a === 'export' || run; }));
+    const admin = this.auth.canAdmin();
+    const agentAdm = !!this.auth.me()?.agent_admin;
+    const run = this.auth.canRun();
+    roleCan.set((need) => admin || need.split('|').some((alt) => {
+      const [m, a = 'view'] = alt.split(':');
+      if (m === 'agents') return agentAdm;
+      if (['settings', 'people', 'telephony', 'data', 'billing', 'audit'].includes(m)) return false;
+      return a === 'view' || a === 'export' || run;
+    }));
   });
   protected readonly previewCan = previewCan;
   protected readonly previewMe = previewMe;
@@ -274,6 +282,8 @@ export class ShellComponent implements OnInit, OnDestroy {
   /** Each workspace has its own agents, campaigns, telephony routes and team; keep top-level section when reloading. */
   switchOrg(orgId: string, sel?: HTMLSelectElement): void {
     if (!orgId || orgId === this.auth.currentOrgId()) return;
+    setPreviewAs('');
+    previewMe.set(null);
     const cur = this.router.url.split('?')[0];
     const section = cur.startsWith('/agents') ? '/agents'
       : cur.startsWith('/campaigns') ? '/campaigns'
@@ -289,6 +299,8 @@ export class ShellComponent implements OnInit, OnDestroy {
   }
 
   signOut(): void {
+    setPreviewAs('');
+    previewMe.set(null);
     this.auth.signOut();
     this.router.navigate(['/login']);
   }

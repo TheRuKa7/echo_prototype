@@ -600,6 +600,7 @@ export class GoalsModalComponent {
   readonly outputs = input<any[]>([]);
   readonly inputs = input<any[]>([]);
   readonly agentLabel = input<string>('');
+  readonly initialTab = input<'call' | 'campaign'>('call');
 
   readonly save = output<GoalConfig>();
   readonly close = output<void>();
@@ -705,7 +706,7 @@ export class GoalsModalComponent {
             ? structuredClone(cfg)
             : defaultGoalConfigFromOutputs(this.outputs());
           this.draft.set(cloned);
-          this.tab.set('call');
+          this.tab.set(this.initialTab() || 'call');
           this.expandedCallId.set(null);
           this.expandedCampId.set(null);
           this.loadSimPreset('positive');

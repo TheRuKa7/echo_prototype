@@ -133,6 +133,7 @@ const ORG = { org_id: 'org_moglix', org_name: 'Moglix', role: 'org_admin' };
 const ORGS = [ORG, PI_ORG];
 const users = [
   { user_id: 'u_admin', email: 'admin@example.com', role: 'org_admin', agent_admin: true, platform_admin: true, org_id: '*' },
+  { user_id: 'u_rushil', email: 'rushil.kaul@moglix.com', role: 'org_admin', agent_admin: true, platform_admin: true, org_id: '*' },
   ...S.operators.map((email, i) => ({ user_id: `u_op${i + 1}`, email, role: i < 2 ? 'campaign_manager' : 'user', agent_admin: false, platform_admin: false, org_id: 'org_moglix' })),
   ...PI_USERS,
 ];
@@ -299,70 +300,123 @@ const ENGINES = {
     { id: 'krisp-v3', label: 'Krisp Turn v3', note: 'Multilingual, from audio alone; no published latency in ms' },
     { id: 'off', label: 'Off: use the model', note: "Relies on the voice model's own end of turn detection" },
   ],
+  voice_meta: {
+    'Kore': { desc: 'Warm', recommended: true },
+    'Aoede': { desc: 'Clear' },
+    'Leda': { desc: 'Calm' },
+    'Zephyr': { desc: 'Bright' },
+    'Puck': { desc: 'Lively' },
+    'Charon': { desc: 'Deep' },
+    'Fenrir': { desc: 'Firm' },
+    'Orus': { desc: 'Steady' },
+    'marin': { desc: 'Natural', recommended: true },
+    'cedar': { desc: 'Warm' },
+    'alloy': { desc: 'Neutral' },
+    'ash': { desc: 'Crisp' },
+    'ballad': { desc: 'Smooth' },
+    'coral': { desc: 'Friendly' },
+    'sage': { desc: 'Calm' },
+    'shimmer': { desc: 'Bright' },
+    'verse': { desc: 'Polished' },
+    'Ara': { desc: 'Warm', recommended: true },
+    'Eve': { desc: 'Crisp' },
+    'Leo': { desc: 'Steady' },
+    'Rex': { desc: 'Deep' },
+    'Sal': { desc: 'Calm' },
+    'tiffany': { desc: 'Clear', recommended: true },
+    'matthew': { desc: 'Steady' },
+    'amy': { desc: 'Warm' },
+    'anushka': { desc: 'Warm', recommended: true },
+    'anushka (female)': { desc: 'Warm', recommended: true },
+    'manisha': { desc: 'Clear' },
+    'manisha (female)': { desc: 'Clear' },
+    'vidya': { desc: 'Calm' },
+    'vidya (female)': { desc: 'Calm' },
+    'arya': { desc: 'Bright' },
+    'arya (female)': { desc: 'Bright' },
+    'abhilash': { desc: 'Steady' },
+    'abhilash (male)': { desc: 'Steady' },
+    'karun': { desc: 'Deep' },
+    'karun (male)': { desc: 'Deep' },
+    'hitesh': { desc: 'Crisp' },
+    'hitesh (male)': { desc: 'Crisp' },
+    'thalia': { desc: 'Warm', recommended: true },
+    'andromeda': { desc: 'Clear' },
+    'helena': { desc: 'Calm' },
+    'apollo': { desc: 'Deep' },
+    'arcas': { desc: 'Steady' },
+    'en-IN-NeerjaNeural': { desc: 'Warm', recommended: true },
+    'en-IN-PrabhatNeural': { desc: 'Clear' },
+    'hi-IN-SwaraNeural': { desc: 'Natural', recommended: true },
+    'Model default': { desc: 'Default', recommended: true },
+    'Voice from your ElevenLabs library': { desc: 'Custom', recommended: true },
+    'Voice from your Cartesia library': { desc: 'Custom', recommended: true },
+    'Voice from your Murf library': { desc: 'Custom', recommended: true },
+  },
   s2s: [
-    { id: 'gemini-live-2.5-flash', label: 'Gemini 2.5 Flash Live (native audio)', vendor: 'Google', voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Orus'] },
-    { id: 'gpt-realtime', label: 'GPT Realtime', vendor: 'OpenAI', voices: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'sage', 'shimmer', 'verse'] },
-    { id: 'grok-voice', label: 'Grok Voice', vendor: 'xAI', voices: ['Ara', 'Eve', 'Leo', 'Rex', 'Sal'] },
-    { id: 'gpt-realtime-mini', label: 'GPT Realtime mini', vendor: 'OpenAI', voices: ['marin', 'cedar', 'alloy', 'coral', 'sage'] },
-    { id: 'nova-sonic', label: 'Nova Sonic', vendor: 'Amazon', voices: ['tiffany', 'matthew', 'amy'] },
-    { id: 'ultravox-v0.5', label: 'Ultravox 0.5', vendor: 'Fixie', voices: ['Model default'] },
-    { id: 'gemini-3.8-live', label: 'Gemini 3.8 Live', vendor: 'Google', voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon'] },
-    { id: 'gemini-3.8-live-thinking', label: 'Gemini 3.8 Live, extended thinking', vendor: 'Google', voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon'] },
-    { id: 'grok-voice-think-fast-2', label: 'Grok Voice Think Fast 2.0', vendor: 'xAI', voices: ['Ara', 'Eve', 'Leo', 'Rex', 'Sal'] },
+    { id: 'gemini-live-2.5-flash', label: 'Gemini 2.5 Flash Live', vendor: 'Google', latency_ms: 580, cost_per_min: 0.048, voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Orus'] },
+    { id: 'gpt-realtime', label: 'GPT Realtime', vendor: 'OpenAI', latency_ms: 620, cost_per_min: 0.115, voices: ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'sage', 'shimmer', 'verse'] },
+    { id: 'grok-voice', label: 'Grok Voice', vendor: 'xAI', latency_ms: 540, cost_per_min: 0.055, voices: ['Ara', 'Eve', 'Leo', 'Rex', 'Sal'] },
+    { id: 'gpt-realtime-mini', label: 'GPT Realtime mini', vendor: 'OpenAI', latency_ms: 480, cost_per_min: 0.045, voices: ['marin', 'cedar', 'alloy', 'coral', 'sage'] },
+    { id: 'nova-sonic', label: 'Nova Sonic', vendor: 'Amazon', latency_ms: 690, cost_per_min: 0.036, voices: ['tiffany', 'matthew', 'amy'] },
+    { id: 'ultravox-v0.5', label: 'Ultravox 0.5', vendor: 'Fixie', latency_ms: 520, cost_per_min: 0.050, voices: ['Model default'] },
+    { id: 'gemini-3.8-live', label: 'Gemini 3.8 Live', vendor: 'Google', latency_ms: 490, cost_per_min: 0.052, voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon'] },
+    { id: 'gemini-3.8-live-thinking', label: 'Gemini 3.8 Live Thinking', vendor: 'Google', latency_ms: 880, cost_per_min: 0.078, voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon'] },
+    { id: 'grok-voice-think-fast-2', label: 'Grok Voice Think Fast 2.0', vendor: 'xAI', latency_ms: 510, cost_per_min: 0.062, voices: ['Ara', 'Eve', 'Leo', 'Rex', 'Sal'] },
   ],
   stt: [
-    { id: 'saarika-v2.5', label: 'Saarika v2.5', vendor: 'Sarvam' },
-    { id: 'nova-3', label: 'Nova-3', vendor: 'Deepgram' },
-    { id: 'chirp-3', label: 'Chirp 3', vendor: 'Google' },
-    { id: 'scribe-v1', label: 'Scribe v1', vendor: 'ElevenLabs' },
-    { id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe', vendor: 'OpenAI' },
-    { id: 'nova-2', label: 'Nova-2', vendor: 'Deepgram' },
-    { id: 'universal-streaming', label: 'Universal Streaming', vendor: 'AssemblyAI' },
-    { id: 'azure-stt', label: 'Speech to Text', vendor: 'Microsoft Azure' },
-    { id: 'gladia-solaria', label: 'Solaria', vendor: 'Gladia' },
-    { id: 'saaras-v4', label: 'Saaras V4 (key terms on)', vendor: 'Sarvam' },
-    { id: 'scribe-v2-realtime', label: 'Scribe v2 Realtime', vendor: 'ElevenLabs' },
-    { id: 'soniox-stt-rt-v5', label: 'stt-rt-v5', vendor: 'Soniox' },
-    { id: 'flux-multilingual', label: 'Flux Multilingual', vendor: 'Deepgram' },
-    { id: 'amazon-transcribe', label: 'Transcribe', vendor: 'Amazon' },
+    { id: 'saarika-v2.5', label: 'Saarika v2.5', vendor: 'Sarvam', latency_ms: 170, cost_per_min: 0.005 },
+    { id: 'nova-3', label: 'Nova-3', vendor: 'Deepgram', latency_ms: 140, cost_per_min: 0.007 },
+    { id: 'chirp-3', label: 'Chirp 3', vendor: 'Google', latency_ms: 210, cost_per_min: 0.012 },
+    { id: 'scribe-v1', label: 'Scribe v1', vendor: 'ElevenLabs', latency_ms: 180, cost_per_min: 0.009 },
+    { id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe', vendor: 'OpenAI', latency_ms: 230, cost_per_min: 0.006 },
+    { id: 'nova-2', label: 'Nova-2', vendor: 'Deepgram', latency_ms: 155, cost_per_min: 0.006 },
+    { id: 'universal-streaming', label: 'Universal Streaming', vendor: 'AssemblyAI', latency_ms: 190, cost_per_min: 0.005 },
+    { id: 'azure-stt', label: 'Speech to Text', vendor: 'Microsoft Azure', latency_ms: 240, cost_per_min: 0.016 },
+    { id: 'gladia-solaria', label: 'Solaria', vendor: 'Gladia', latency_ms: 185, cost_per_min: 0.010 },
+    { id: 'saaras-v4', label: 'Saaras V4 (key terms)', vendor: 'Sarvam', latency_ms: 145, cost_per_min: 0.006 },
+    { id: 'scribe-v2-realtime', label: 'Scribe v2 Realtime', vendor: 'ElevenLabs', latency_ms: 128, cost_per_min: 0.008 },
+    { id: 'soniox-stt-rt-v5', label: 'stt-rt-v5', vendor: 'Soniox', latency_ms: 135, cost_per_min: 0.003 },
+    { id: 'flux-multilingual', label: 'Flux Multilingual', vendor: 'Deepgram', latency_ms: 150, cost_per_min: 0.008 },
+    { id: 'amazon-transcribe', label: 'Transcribe', vendor: 'Amazon', latency_ms: 280, cost_per_min: 0.024 },
   ],
   llm: [
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', vendor: 'Google' },
-    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', vendor: 'Google' },
-    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', vendor: 'OpenAI' },
-    { id: 'claude-haiku-4.5', label: 'Claude Haiku 4.5 (older)', vendor: 'Anthropic' },
-    { id: 'claude-sonnet-4.5', label: 'Claude Sonnet 4.5', vendor: 'Anthropic' },
-    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', vendor: 'Google' },
-    { id: 'gpt-4.1', label: 'GPT-4.1', vendor: 'OpenAI' },
-    { id: 'gpt-4o-mini', label: 'GPT-4o mini', vendor: 'OpenAI' },
-    { id: 'llama-3.3-70b', label: 'Llama 3.3 70B', vendor: 'Groq' },
-    { id: 'sarvam-m', label: 'Sarvam-M', vendor: 'Sarvam' },
-    { id: 'claude-sonnet-5', label: 'Claude Sonnet 5 (low effort)', vendor: 'Anthropic' },
-    { id: 'gpt-6-luna', label: 'GPT-6 Luna (no reasoning)', vendor: 'OpenAI' },
-    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', vendor: 'Google' },
-    { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', vendor: 'DeepSeek' },
-    { id: 'muse-glimmer-30b', label: 'Muse Glimmer-30B', vendor: 'Meta' },
-    { id: 'gpt-6-sol', label: 'GPT-6 Sol (low effort)', vendor: 'OpenAI' },
-    { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna', vendor: 'OpenAI' },
-    { id: 'gpt-oss-120b-groq', label: 'gpt-oss-120b', vendor: 'Groq' },
-    { id: 'mercury-voice', label: 'Mercury Voice', vendor: 'Inception' },
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', vendor: 'Google', latency_ms: 420, cost_per_min: 0.007 },
+    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite', vendor: 'Google', latency_ms: 310, cost_per_min: 0.003 },
+    { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', vendor: 'OpenAI', latency_ms: 490, cost_per_min: 0.008 },
+    { id: 'claude-haiku-4.5', label: 'Claude Haiku 4.5', vendor: 'Anthropic', latency_ms: 450, cost_per_min: 0.014 },
+    { id: 'claude-sonnet-4.5', label: 'Claude Sonnet 4.5', vendor: 'Anthropic', latency_ms: 710, cost_per_min: 0.042 },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', vendor: 'Google', latency_ms: 820, cost_per_min: 0.032 },
+    { id: 'gpt-4.1', label: 'GPT-4.1', vendor: 'OpenAI', latency_ms: 690, cost_per_min: 0.036 },
+    { id: 'gpt-4o-mini', label: 'GPT-4o mini', vendor: 'OpenAI', latency_ms: 460, cost_per_min: 0.006 },
+    { id: 'llama-3.3-70b', label: 'Llama 3.3 70B', vendor: 'Groq', latency_ms: 290, cost_per_min: 0.006 },
+    { id: 'sarvam-m', label: 'Sarvam-M', vendor: 'Sarvam', latency_ms: 380, cost_per_min: 0.004 },
+    { id: 'claude-sonnet-5', label: 'Claude Sonnet 5 (low)', vendor: 'Anthropic', latency_ms: 680, cost_per_min: 0.044 },
+    { id: 'gpt-6-luna', label: 'GPT-6 Luna', vendor: 'OpenAI', latency_ms: 480, cost_per_min: 0.011 },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', vendor: 'Google', latency_ms: 280, cost_per_min: 0.003 },
+    { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', vendor: 'DeepSeek', latency_ms: 390, cost_per_min: 0.004 },
+    { id: 'muse-glimmer-30b', label: 'Muse Glimmer-30B', vendor: 'Meta', latency_ms: 360, cost_per_min: 0.005 },
+    { id: 'gpt-6-sol', label: 'GPT-6 Sol (low)', vendor: 'OpenAI', latency_ms: 640, cost_per_min: 0.028 },
+    { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna', vendor: 'OpenAI', latency_ms: 510, cost_per_min: 0.014 },
+    { id: 'gpt-oss-120b-groq', label: 'gpt-oss-120b', vendor: 'Groq', latency_ms: 340, cost_per_min: 0.004 },
+    { id: 'mercury-voice', label: 'Mercury Voice', vendor: 'Inception', latency_ms: 320, cost_per_min: 0.007 },
   ],
   tts: [
-    { id: 'bulbul-v2', label: 'Bulbul v2', vendor: 'Sarvam', voices: ['anushka', 'manisha', 'vidya', 'arya', 'abhilash', 'karun', 'hitesh'] },
-    { id: 'eleven-flash-v2.5', label: 'Flash v2.5', vendor: 'ElevenLabs', voices: ['Voice from your ElevenLabs library'] },
-    { id: 'sonic-2', label: 'Sonic 2', vendor: 'Cartesia', voices: ['Voice from your Cartesia library'] },
-    { id: 'chirp-3-hd', label: 'Chirp 3 HD', vendor: 'Google', voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Orus'] },
-    { id: 'eleven-turbo-v2.5', label: 'Turbo v2.5', vendor: 'ElevenLabs', voices: ['Voice from your ElevenLabs library'] },
-    { id: 'aura-2', label: 'Aura-2', vendor: 'Deepgram', voices: ['thalia', 'andromeda', 'helena', 'apollo', 'arcas'] },
-    { id: 'gpt-4o-mini-tts', label: 'GPT-4o mini TTS', vendor: 'OpenAI', voices: ['marin', 'cedar', 'alloy', 'coral', 'sage'] },
-    { id: 'azure-neural', label: 'Neural voices', vendor: 'Microsoft Azure', voices: ['en-IN-NeerjaNeural', 'en-IN-PrabhatNeural', 'hi-IN-SwaraNeural'] },
-    { id: 'bulbul-v3', label: 'Bulbul v3', vendor: 'Sarvam', voices: ['anushka (female)', 'manisha (female)', 'vidya (female)', 'arya (female)', 'abhilash (male)', 'karun (male)', 'hitesh (male)'] },
-    { id: 'sonic-3.6', label: 'Sonic 3.6', vendor: 'Cartesia', voices: ['Voice from your Cartesia library'] },
-    { id: 'falcon-2', label: 'Falcon 2', vendor: 'Murf', voices: ['Voice from your Murf library'] },
-    { id: 'eleven-v4', label: 'Eleven v4', vendor: 'ElevenLabs', voices: ['Voice from your ElevenLabs library'] },
-    { id: 'eleven-v4-turbo', label: 'Eleven v4 Turbo', vendor: 'ElevenLabs', voices: ['Voice from your ElevenLabs library'] },
-    { id: 'eleven-v3-conversational', label: 'v3 Conversational', vendor: 'ElevenLabs', voices: ['Voice from your ElevenLabs library'] },
-    { id: 'gemini-3.8-flash-lite-tts', label: 'Gemini 3.8 Flash-Lite TTS', vendor: 'Google', voices: ['Kore', 'Aoede', 'Leda'] },
+    { id: 'bulbul-v2', label: 'Bulbul v2', vendor: 'Sarvam', latency_ms: 260, cost_per_min: 0.009, voices: ['anushka', 'manisha', 'vidya', 'arya', 'abhilash', 'karun', 'hitesh'] },
+    { id: 'eleven-flash-v2.5', label: 'Flash v2.5', vendor: 'ElevenLabs', latency_ms: 135, cost_per_min: 0.028, voices: ['Voice from your ElevenLabs library'] },
+    { id: 'sonic-2', label: 'Sonic 2', vendor: 'Cartesia', latency_ms: 120, cost_per_min: 0.018, voices: ['Voice from your Cartesia library'] },
+    { id: 'chirp-3-hd', label: 'Chirp 3 HD', vendor: 'Google', latency_ms: 230, cost_per_min: 0.022, voices: ['Kore', 'Aoede', 'Leda', 'Zephyr', 'Puck', 'Charon', 'Fenrir', 'Orus'] },
+    { id: 'eleven-turbo-v2.5', label: 'Turbo v2.5', vendor: 'ElevenLabs', latency_ms: 210, cost_per_min: 0.032, voices: ['Voice from your ElevenLabs library'] },
+    { id: 'aura-2', label: 'Aura-2', vendor: 'Deepgram', latency_ms: 165, cost_per_min: 0.015, voices: ['thalia', 'andromeda', 'helena', 'apollo', 'arcas'] },
+    { id: 'gpt-4o-mini-tts', label: 'GPT-4o mini TTS', vendor: 'OpenAI', latency_ms: 220, cost_per_min: 0.015, voices: ['marin', 'cedar', 'alloy', 'coral', 'sage'] },
+    { id: 'azure-neural', label: 'Neural voices', vendor: 'Microsoft Azure', latency_ms: 245, cost_per_min: 0.016, voices: ['en-IN-NeerjaNeural', 'en-IN-PrabhatNeural', 'hi-IN-SwaraNeural'] },
+    { id: 'bulbul-v3', label: 'Bulbul v3', vendor: 'Sarvam', latency_ms: 240, cost_per_min: 0.008, voices: ['anushka (female)', 'manisha (female)', 'vidya (female)', 'arya (female)', 'abhilash (male)', 'karun (male)', 'hitesh (male)'] },
+    { id: 'sonic-3.6', label: 'Sonic 3.6', vendor: 'Cartesia', latency_ms: 110, cost_per_min: 0.016, voices: ['Voice from your Cartesia library'] },
+    { id: 'falcon-2', label: 'Falcon 2', vendor: 'Murf', latency_ms: 100, cost_per_min: 0.005, voices: ['Voice from your Murf library'] },
+    { id: 'eleven-v4', label: 'Eleven v4', vendor: 'ElevenLabs', latency_ms: 240, cost_per_min: 0.038, voices: ['Voice from your ElevenLabs library'] },
+    { id: 'eleven-v4-turbo', label: 'Eleven v4 Turbo', vendor: 'ElevenLabs', latency_ms: 145, cost_per_min: 0.026, voices: ['Voice from your ElevenLabs library'] },
+    { id: 'eleven-v3-conversational', label: 'v3 Conversational', vendor: 'ElevenLabs', latency_ms: 225, cost_per_min: 0.034, voices: ['Voice from your ElevenLabs library'] },
+    { id: 'gemini-3.8-flash-lite-tts', label: 'Gemini 3.8 Flash-Lite TTS', vendor: 'Google', latency_ms: 160, cost_per_min: 0.006, voices: ['Kore', 'Aoede', 'Leda'] },
   ],
 };
 
@@ -379,17 +433,17 @@ function settingsOf(org) {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const nowIso = () => new Date().toISOString();
-const orgOf = (q) => q?.get?.('org_id') || 'org_moglix';
-const inOrg = (q) => (x) => (x.org_id || 'org_moglix') === orgOf(q) && (!x.campaign_id || seesCampaign(x.campaign_id));
-const me = () => users.find((u) => u.email === signedInEmail);
+const me = () => users.find((u) => u.email.toLowerCase() === signedInEmail.toLowerCase());
 function memberships() {
   const u = me();
-  // Live shows one workspace (Moglix) and no workspace picker; MOCK_ALL_WORKSPACES=1 brings back the PI pilot workspace for admins.
-  // A platform admin can open any workspace (ECH-109); everyone else sees only their own.
+  // A platform admin can open any workspace; everyone else sees only their own org.
   if (!u) return ORGS.filter((o) => o.org_id === 'org_moglix');
   if (u.org_id === '*') return ORGS;
   return ORGS.filter((o) => o.org_id === u.org_id).map((o) => ({ ...o, role: u.role }));
 }
+const orgOf = (q) => q?.get?.('org_id') || memberships()[0]?.org_id || 'org_moglix';
+const inOrg = (q) => (x) => (x.org_id || 'org_moglix') === orgOf(q) && (!x.campaign_id || seesCampaign(x.campaign_id));
+const belongsToOrg = (x, org) => !x || (x.org_id || 'org_moglix') === org;
 const agentByKey = (k) => agents.find((a) => a.key === k);
 const campaignById = (id) => campaigns.find((c) => c.campaign_id === id);
 const callById = (id) => calls.find((c) => c.call_id === id) || (liveCall?.call_id === id ? liveCall : null);
@@ -1193,25 +1247,32 @@ const routes = [];
 const on = (method, pattern, fn, opts = {}) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), fn, ...opts });
 
 on('POST', '/api/auth/login', ({ res, body }) => {
-  if (!body?.email || !body?.password) return fail(res, 401, 'Wrong email or password');
-  signedInEmail = String(body.email);
-  json(res, 200, { access_token: `local-${randomUUID()}`, user_id: 'u_admin' });
+  const isSso = body?.sso === 'microsoft' || body?.sso === 'google';
+  if (!body?.email || (!isSso && !body?.password)) return fail(res, 401, 'Wrong email or password');
+  signedInEmail = String(body.email).trim().toLowerCase();
+  const u = me();
+  json(res, 200, {
+    access_token: `local:${encodeURIComponent(signedInEmail)}:${randomUUID()}`,
+    user_id: u?.user_id || 'u_admin',
+  });
 }, { open: true });
 on('GET', '/api/me', ({ res }) => { const u = me(); json(res, 200, { user_id: u?.user_id || 'u_admin', email: signedInEmail, platform_admin: u ? u.platform_admin : true, agent_admin: u ? u.agent_admin : true, memberships: memberships() }); });
 
 // Team
 on('GET', '/api/orgs/:org/users', ({ res, p }) => json(res, 200, users.filter((u) => u.org_id === p.org || u.org_id === '*')));
-on('POST', '/api/orgs/:org/users', ({ res, body, req }) => {
-  if (users.some((u) => u.email === body.email)) return fail(res, 409, 'That email is already a member');
-  const u = { user_id: `u_${randomUUID().slice(0, 8)}`, email: body.email, role: body.role || 'user', agent_admin: false, platform_admin: false, org_id: req.url.split('/')[3] };
+on('POST', '/api/orgs/:org/users', ({ res, body, p }) => {
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!email) return fail(res, 400, 'Give a valid email');
+  if (users.some((u) => u.email.toLowerCase() === email)) return fail(res, 409, 'That email is already a member');
+  const u = { user_id: `u_${randomUUID().slice(0, 8)}`, email, role: body.role || 'user', agent_admin: false, platform_admin: false, org_id: p.org };
   users.push(u); json(res, 201, u);
 });
 on('PATCH', '/api/orgs/:org/users/:user/role', ({ res, p, body }) => {
-  const u = users.find((x) => x.user_id === p.user); if (!u) return fail(res, 404, 'User not found');
+  const u = users.find((x) => x.user_id === p.user && (x.org_id === p.org || x.org_id === '*')); if (!u) return fail(res, 404, 'User not found');
   u.role = body.role; json(res, 200, u);
 });
 on('DELETE', '/api/orgs/:org/users/:user', ({ res, p }) => {
-  const i = users.findIndex((x) => x.user_id === p.user); if (i < 0) return fail(res, 404, 'User not found');
+  const i = users.findIndex((x) => x.user_id === p.user && x.org_id === p.org); if (i < 0) return fail(res, 404, 'User not found');
   users.splice(i, 1); groups.forEach((g) => { g.member_ids = g.member_ids.filter((m) => m !== p.user); }); json(res, 200, {});
 });
 on('PATCH', '/api/admin/users/:user/agent-admin', ({ res, p, body }) => {
@@ -1219,14 +1280,14 @@ on('PATCH', '/api/admin/users/:user/agent-admin', ({ res, p, body }) => {
   u.agent_admin = !!body.agent_admin; json(res, 200, u);
 });
 on('GET', '/api/orgs/:org/groups', ({ res, p }) => json(res, 200, groups.filter((g) => g.org_id === p.org)));
-on('POST', '/api/orgs/:org/groups', ({ res, body, req }) => {
-  const g = { group_id: `g_${randomUUID().slice(0, 8)}`, org_id: req.url.split('/')[3], name: body.name, created_by: 'u_admin', member_ids: [] };
+on('POST', '/api/orgs/:org/groups', ({ res, body, p }) => {
+  const g = { group_id: `g_${randomUUID().slice(0, 8)}`, org_id: p.org, name: body.name, created_by: me()?.user_id || 'u_admin', member_ids: [] };
   groups.push(g); json(res, 201, g);
 });
-on('PATCH', '/api/orgs/:org/groups/:g', ({ res, p, body }) => { const g = groups.find((x) => x.group_id === p.g); if (!g) return fail(res, 404, 'Group not found'); g.name = body.name; json(res, 200, g); });
-on('DELETE', '/api/orgs/:org/groups/:g', ({ res, p }) => { const i = groups.findIndex((x) => x.group_id === p.g); if (i >= 0) groups.splice(i, 1); json(res, 200, {}); });
-on('POST', '/api/orgs/:org/groups/:g/members', ({ res, p, body }) => { const g = groups.find((x) => x.group_id === p.g); if (!g) return fail(res, 404, 'Group not found'); if (!g.member_ids.includes(body.userId)) g.member_ids.push(body.userId); json(res, 200, g); });
-on('DELETE', '/api/orgs/:org/groups/:g/members/:user', ({ res, p }) => { const g = groups.find((x) => x.group_id === p.g); if (!g) return fail(res, 404, 'Group not found'); g.member_ids = g.member_ids.filter((m) => m !== p.user); json(res, 200, g); });
+on('PATCH', '/api/orgs/:org/groups/:g', ({ res, p, body }) => { const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found'); g.name = body.name; json(res, 200, g); });
+on('DELETE', '/api/orgs/:org/groups/:g', ({ res, p }) => { const i = groups.findIndex((x) => x.group_id === p.g && x.org_id === p.org); if (i < 0) return fail(res, 404, 'Group not found'); groups.splice(i, 1); json(res, 200, {}); });
+on('POST', '/api/orgs/:org/groups/:g/members', ({ res, p, body }) => { const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found'); if (!g.member_ids.includes(body.userId)) g.member_ids.push(body.userId); json(res, 200, g); });
+on('DELETE', '/api/orgs/:org/groups/:g/members/:user', ({ res, p }) => { const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found'); g.member_ids = g.member_ids.filter((m) => m !== p.user); json(res, 200, g); });
 // ── Integrations: telephony providers and result destinations (Settings) ────
 // One setup flow for every integration: fill in its fields, Echo runs checks
 // against the real service, and only a fully passing check can be saved.
@@ -1650,7 +1711,7 @@ on('POST', '/api/report/campaigns/:id/resume', (ctx) => {
 on('GET', '/api/report/call-handling/:agent', (ctx) => { const a = agentByKey(ctx.p.agent); a ? json(ctx.res, 200, { agent: ctx.p.agent, label: a.label, inputs: a.input_variables.map((v) => v.key), handling: handlingOf(ctx.p.agent) }) : fail(ctx.res, 404, 'Agent not found'); });
 on('PUT', '/api/report/call-handling/:agent', (ctx) => { const a = agentByKey(ctx.p.agent); if (!a) return fail(ctx.res, 404, 'Agent not found'); saveHandling(ctx.p.agent, ctx.body || {}); json(ctx.res, 200, { agent: ctx.p.agent, label: a.label, inputs: a.input_variables.map((v) => v.key), handling: handlingOf(ctx.p.agent) }); });
 on('POST', '/api/report/calls/rerun', (ctx) => { const q = ctx.q; const list = filterRows(rowsInBox(scopeRows(reportRows(orgOf(ctx.q)), reportScope(ctx.q)), q.get('box') || 'uploaded'), logFilters(q)); json(ctx.res, 200, rerunAnswers(list, ME())); });
-on('GET', '/api/report/call/:id/diagnostics', (ctx) => { const d = callDetail(orgOf(ctx.q), ctx.p.id); const row = findReportRow(orgOf(ctx.q), ctx.p.id).row; d ? json(ctx.res, 200, diagnosticsOf({ ...d, agent_key: row?.agent_key })) : fail(ctx.res, 404, 'Call not found'); });
+on('GET', '/api/report/call/:id/diagnostics', (ctx) => { const d = callDetail(orgOf(ctx.q), ctx.p.id); const row = findReportRow(orgOf(ctx.q), ctx.p.id).row; const ag = agentByKey(row?.agent_key || d?.agent); d ? json(ctx.res, 200, diagnosticsOf({ ...d, agent_key: row?.agent_key, engine: ag?.engine })) : fail(ctx.res, 404, 'Call not found'); });
 
 // ── Wave 2: quality checks, persona tests, versions and the A/B split, contact memory ──
 on('GET', '/api/report/quality/:agent', (ctx) => { const a = agentByKey(ctx.p.agent); a ? json(ctx.res, 200, qaScorecard(reportRows(orgOf(ctx.q)), ctx.p.agent, a.label)) : fail(ctx.res, 404, 'Agent not found'); });
@@ -2253,6 +2314,61 @@ registerReports({ on, json, file, fail, campaigns, agents, agentByKey, users, or
   // Call again from Follow ups: the contact goes back to the agent as a fresh dial.
   redial: (camp, row) => { Object.assign(row, { status: 'pending', reason: null, next_attempt_at: null, last_attempt_status: null, last_attempt_reason: null }); const was = [camp.stopped, camp.paused]; camp.stopped = camp.paused = false; setTimeout(() => { placeCampaignCall(camp, row); [camp.stopped, camp.paused] = was; }, 800); } });
 
+function rbacBlock(method, pathname, effectiveOrg) {
+  const u = me();
+  if (!u || u.platform_admin) return '';
+  const role = u.org_id === '*' ? 'org_admin' : (u.org_id === effectiveOrg ? u.role : null);
+  if (!role) return 'You do not have access to this workspace';
+  const agentAdmin = !!u.agent_admin;
+  const isRead = method === 'GET';
+  const isExportPost = method === 'POST' && /\/(export|bad-rows\.xlsx)/.test(pathname);
+  if (/^\/api\/(agents|ai\/agent-builder)(\/|$)/.test(pathname) && pathname !== '/api/agents/schema' && pathname !== '/api/agents/meta') {
+    if (role !== 'org_admin' && !agentAdmin) return 'Agent setup is restricted to admins';
+  }
+  if (/^\/api\/report\/retry-rules\//.test(pathname) && !isRead && role !== 'org_admin' && !agentAdmin) {
+    return 'Retry rules can only be changed by admins';
+  }
+  if (/^\/api\/orgs\/[^/]+\/(users|groups|integrations|telephony|requests)/.test(pathname) || /^\/api\/admin\//.test(pathname) || (/^\/api\/access/.test(pathname) && !isRead)) {
+    if (role !== 'org_admin') return 'Organization administration requires an admin role';
+  }
+  if ((/^\/api\/orgs\/[^/]+\/(settings|data-policy)/.test(pathname) || /^\/api\/report\/(calling-rules|dnc|test-numbers|alerts|security)/.test(pathname)) && !isRead && role !== 'org_admin') {
+    return 'Workspace settings can only be changed by admins';
+  }
+  if (role === 'user' && !isRead && !isExportPost) {
+    return 'Read-only users cannot modify data, start campaigns, or place calls';
+  }
+  return '';
+}
+
+function tenantBlock(pathname, p, q, body, effectiveOrg) {
+  if (p.key && /^\/api\/agents\//.test(pathname)) {
+    const a = agents.find((x) => x.key === p.key);
+    if (a && !belongsToOrg(a, effectiveOrg)) return 'Agent belongs to another workspace';
+  }
+  if (p.id && /^\/api\/report\/campaigns\//.test(pathname)) {
+    const c = campaignById(p.id);
+    if (c && !belongsToOrg(c, effectiveOrg)) return 'Campaign belongs to another workspace';
+  }
+  if (p.id && /^\/api\/calls\//.test(pathname)) {
+    const k = callById(p.id);
+    if (k && !belongsToOrg(k, effectiveOrg)) return 'Call belongs to another workspace';
+  }
+  if (p.agent) {
+    const a = agentByKey(p.agent);
+    if (a && !belongsToOrg(a, effectiveOrg)) return 'Agent belongs to another workspace';
+  }
+  const qAgent = q?.get?.('agent');
+  if (qAgent) {
+    const a = agentByKey(qAgent);
+    if (a && !belongsToOrg(a, effectiveOrg)) return 'Agent belongs to another workspace';
+  }
+  if (body?.agent) {
+    const a = agentByKey(body.agent);
+    if (a && !belongsToOrg(a, effectiveOrg)) return 'Agent belongs to another workspace';
+  }
+  return '';
+}
+
 function handler(port) {
   return (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
@@ -2264,11 +2380,31 @@ function handler(port) {
     }
     const route = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
     if (!route) return fail(res, 404, `No mock for ${req.method} ${url.pathname}`);
-    if (!route.open && !url.searchParams.get('token')) return fail(res, 401, 'Not signed in');
+    const tok = url.searchParams.get('token') || '';
+    if (!route.open && !tok) return fail(res, 401, 'Not signed in');
+    if (tok.startsWith('local:')) {
+      const parts = tok.split(':');
+      if (parts[1]) {
+        try { signedInEmail = decodeURIComponent(parts[1]).trim().toLowerCase(); } catch { /* noop */ }
+      }
+    }
+    const p = Object.fromEntries(Object.entries(route.re.exec(url.pathname).groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
     const wantOrg = url.searchParams.get('org_id');
-    if (!route.open && wantOrg && !memberships().some((o) => o.org_id === wantOrg)) return fail(res, 403, 'You do not have access to this workspace');
-    // Preview as: the person picked in Team and access. Requests they could not make are refused here.
-    setPreview(req.headers['x-preview-as'], accessActorFor(signedInEmail));
+    const pathOrg = p.org || '';
+    const allowedOrgs = memberships();
+    if (!route.open) {
+      if (wantOrg && !allowedOrgs.some((o) => o.org_id === wantOrg)) return fail(res, 403, 'You do not have access to this workspace');
+      if (pathOrg && !allowedOrgs.some((o) => o.org_id === pathOrg)) return fail(res, 403, 'You do not have access to this workspace');
+    }
+    const effectiveOrg = pathOrg || wantOrg || allowedOrgs[0]?.org_id || 'org_moglix';
+    if (!route.open) {
+      const rbacErr = rbacBlock(req.method, url.pathname, effectiveOrg);
+      if (rbacErr) return fail(res, 403, rbacErr);
+    }
+    // Only workspace/platform admins may use Preview as.
+    const curUser = me();
+    const canPreview = !curUser || curUser.platform_admin || (curUser.org_id === effectiveOrg && curUser.role === 'org_admin');
+    setPreview(canPreview ? req.headers['x-preview-as'] : null, accessActorFor(signedInEmail));
     const blocked = route.open ? '' : previewBlock(req.method, url.pathname);
     if (blocked) return fail(res, 403, blocked);
     const chunks = [];
@@ -2279,8 +2415,11 @@ function handler(port) {
       if ((req.headers['content-type'] || '').includes('application/json') && buf.length) {
         try { body = JSON.parse(buf.toString('utf8')); } catch { return fail(res, 400, 'Bad JSON'); }
       }
-      try { auditRequest(req.method, url.pathname, body, signedInEmail, wantOrg || 'org_moglix'); } catch { /* never block a request on the log */ }
-      const p = Object.fromEntries(Object.entries(route.re.exec(url.pathname).groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
+      if (!route.open) {
+        const tenantErr = tenantBlock(url.pathname, p, url.searchParams, body, effectiveOrg);
+        if (tenantErr) return fail(res, 403, tenantErr);
+      }
+      try { auditRequest(req.method, url.pathname, body, signedInEmail, effectiveOrg); } catch { /* never block a request on the log */ }
       try { route.fn({ req, res, url, q: url.searchParams, p, body, raw: buf }); }
       catch (e) { console.error(e); fail(res, 500, e.message); }
     });

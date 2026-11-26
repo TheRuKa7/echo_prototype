@@ -25,11 +25,11 @@ const STAGES: Stage[] = [
 
     <div class="pg-bar">
       <label class="pg-agent"><span class="field-label">Agent</span>
-        <select class="select" [ngModel]="agentKey()" (ngModelChange)="agentKey.set($event)" aria-label="Agent">
+        <select class="select" [ngModel]="agentKey()" (ngModelChange)="changeAgent($event)" [disabled]="live()" aria-label="Agent">
           @for (a of agents(); track a.key) { <option [value]="a.key">{{ a.label || a.key }}</option> }
         </select>
       </label>
-      <button type="button" class="btn btn-primary" (click)="toggleCall()">
+      <button type="button" class="btn" [class.btn-primary]="!live()" [class.btn-stop]="live()" [disabled]="!agents().length" (click)="toggleCall()">
         <app-icon [name]="live() ? 'hangup' : 'phone'" [size]="16"></app-icon> {{ live() ? 'End test call' : 'Start test call' }}
       </button>
       <span class="pill" [class.live]="live()">{{ live() ? 'In call' : ranOnce() ? 'Call ended' : 'Ready' }}</span>
@@ -61,7 +61,7 @@ const STAGES: Stage[] = [
       </section>
 
       <section class="card pg-card" aria-label="Transcript" aria-live="polite">
-        <h2 class="pg-h">Transcript <small>{{ turns().length }} turns</small></h2>
+        <h2 class="pg-h">Transcript <small>{{ turns().length }} {{ turns().length === 1 ? 'turn' : 'turns' }}</small></h2>
         @for (t of turns(); track $index) { <p class="pg-turn" [class.agent]="t.who === 'Agent'"><b>{{ t.who }}</b> {{ t.text }}</p> }
         @empty { <p class="hint">Start a test call to view live transcript turns.</p> }
       </section>
@@ -109,6 +109,7 @@ export class PlaygroundComponent implements OnInit {
   ngOnInit(): void {
     this.api.agents().then((a) => { this.agents.set(a); if (a[0]) this.agentKey.set(a[0].key); }).catch(() => this.agents.set([]));
   }
+  changeAgent(k: string): void { this.agentKey.set(k); this.values.set({}); this.turns.set([]); this.ranOnce.set(false); this.live.set(false); }
   choose(stage: Stage['id'], provider: string): void { this.pick.update((p) => ({ ...p, [stage]: provider })); }
   setValue(key: string, v: string): void { this.values.update((m) => ({ ...m, [key]: v })); }
   niceKey(k: string): string { return k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()).replace(/\bPo\b/g, 'PO'); }
@@ -116,6 +117,10 @@ export class PlaygroundComponent implements OnInit {
     const on = !this.live();
     this.live.set(on);
     this.ranOnce.set(true);
-    this.turns.set(on ? [{ who: 'Agent', text: 'Hello, this is a test call on ' + this.pick().stt + ', ' + this.pick().llm + ' and ' + this.pick().tts + '.' }] : this.turns());
+    if (!on) return;
+    const a = this.agents().find((x) => x.key === this.agentKey());
+    const name = (a?.label || 'Echo').split(' ')[0];
+    const who = Object.values(this.values()).find((v) => v) || 'there';
+    this.turns.set([{ who: 'Agent', text: 'Hello ' + who + ', this is ' + name + ' on a test call using ' + this.pick().stt + ', ' + this.pick().llm + ' and ' + this.pick().tts + '.' }]);
   }
 }

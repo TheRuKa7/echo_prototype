@@ -91,9 +91,9 @@ export class ApiService {
 
   // ── Auth ────────────────────────────────────────────────────────────────────
 
-  login(email: string, password: string): Promise<{ access_token: string; user_id: string }> {
+  login(email: string, password: string, sso?: 'microsoft' | 'google'): Promise<{ access_token: string; user_id: string }> {
     this.loggingOut = false;
-    return this.sendJSON(ENDPOINTS.auth.login, 'POST', { email, password });
+    return this.sendJSON(ENDPOINTS.auth.login, 'POST', { email, password, ...(sso ? { sso } : {}) });
   }
 
   /** Every org the signed-in user belongs to — how the app discovers which one(s) to offer. */

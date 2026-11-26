@@ -2,6 +2,7 @@ import { DocsComponent } from './pages/docs/docs.component';
 import { Routes } from '@angular/router';
 import { authGuard } from './guards/auth.guard';
 import { adminGuard } from './guards/admin.guard';
+import { runGuard } from './guards/run.guard';
 import { LoginComponent } from './components/login/login.component';
 import { ShellComponent } from './components/shell/shell.component';
 import { OverviewComponent } from './pages/overview/overview.component';
@@ -22,7 +23,7 @@ export const routes: Routes = [
     canActivate: [authGuard],
     children: [
       { path: 'overview', component: OverviewComponent, title: 'Overview · Echo' },
-      { path: 'console', component: CallConsoleComponent, title: 'Call console · Echo' },
+      { path: 'console', component: CallConsoleComponent, canActivate: [runGuard], title: 'Call console · Echo' },
       // One call page for every call list (same page as Clarix). Old contact links land on it too.
       { path: 'calls', component: EchoCallLogsPage, title: 'Call logs · Echo' },
       { path: 'calls/:id', component: CallPageRouteComponent, title: 'Call · Echo' },
@@ -30,7 +31,7 @@ export const routes: Routes = [
       { path: 'agents/:key', component: AgentDetailComponent, canActivate: [adminGuard], title: 'Agent · Echo', canDeactivate: [(c: AgentDetailComponent) => c.canLeave()] },
       // Campaigns, New campaign, Campaign and Follow ups: the same screens as Clarix.
       { path: 'campaigns', component: EchoCampaignsPage, title: 'Campaigns · Echo' },
-      { path: 'campaigns/new', component: EchoNewCampaignPage, title: 'New campaign · Echo' },
+      { path: 'campaigns/new', component: EchoNewCampaignPage, canActivate: [runGuard], title: 'New campaign · Echo' },
       { path: 'campaigns/:id', component: EchoCampaignPage, title: 'Campaign · Echo' },
       { path: 'campaigns/:cid/contacts/:pid', redirectTo: ({ params }) => `/calls/${params['cid']}:${params['pid']}` },
       { path: 'follow-ups', component: EchoFollowUpsPage, title: 'Action needed · Echo' },

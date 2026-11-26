@@ -1,5 +1,6 @@
-﻿import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { NeedDirective } from '../shared-screens/preview';
+import { HintComponent } from '../hint/hint.component';
 import { ActivatedRoute, Router } from '@angular/router';
 
 /**
@@ -19,9 +20,32 @@ export interface ReportBox { key: string; step: number; label: string; total: nu
 export interface ByAgentRow { agent: string; agent_key: string; planned: number; picked_up: number; answered: number; success: number; success_rate: number | null; avg_talk_seconds: number | null; }
 export interface TrendBucket { key: string; label: string; partial: boolean; planned: number; picked_up: number; answered: number; success: number; picked_up_share: number | null; answered_share: number | null; success_rate: number | null; }
 type Rate = number | null;
+export interface WaterfallPercentile {
+  vad_hangover_ms: number; handoff_ms: number; stt_ms: number; llm_ms: number; tts_first_chunk_ms: number; wire_ms: number; orchestrator_gap_ms: number; response_ms: number; total_ttfa_ms: number;
+}
+export interface ReportTelemetry {
+  wall: {
+    answer_rate: number | null; engagement_rate: number | null; short_call_rate: number | null;
+    goal_positive_rate: number | null; goal_partial_rate: number | null; goal_negative_rate: number | null;
+    ttfa_p50_ms: number | null; ttfa_p95_ms: number | null; greeting_ttfa_p50_ms: number | null;
+    cost_per_goal_inr: number | null; cost_per_min_inr: number; tech_fail_rate: number | null;
+    gated_rate: number | null; results_completeness: number | null;
+  };
+  waterfall: { p50: WaterfallPercentile; p95: WaterfallPercentile };
+  health: {
+    empty_transcript_rate: number; superseded_rate: number; turn_error_rate: number; failover_rate: number;
+    analyze_lag_p95_s: number; redial_lag_p95_s: number; webhook_fail_rate: number; echo_clarix_delta: number;
+    steps: { stage: string; vendor: string; model: string; ok_rate: number; error_rate: number; empty_rate: number; cancelled_rate: number; top_error_kind: string }[];
+  };
+  economics: {
+    cost_per_min_usd: number; cost_per_min_inr: number; cost_per_goal_inr: number | null;
+    talk_min_per_goal: number | null; avg_tts_chars: number; talk_ratio: number;
+    stage_share: { stt: number; llm: number; tts: number; telephony: number };
+  };
+}
 export interface CallingReport {
   generated_at: string; time_zone: string; definitions_version: string; workspace: string; from: string | null; to: string | null; tests_included: boolean;
-  headline: { uploaded: number; campaigns: number; planned: number; picked_up: number; answered: number; success: number; planned_share: Rate; picked_up_share: Rate; answered_share: Rate; success_rate: Rate; finished: number; not_finished: number };
+  headline: { uploaded: number; campaigns: number; planned: number; picked_up: number; answered: number; success: number; planned_share: Rate; picked_up_share: Rate; finished: number; not_finished: number; answered_share: Rate; success_rate: Rate };
   stats: { dials: number; avg_talk_seconds: number; total_talk_seconds: number; in_progress: number };
   funnel: ReportBox[]; by_agent: ByAgentRow[]; success_field: { yes: number; no: number; na: number };
   sum_check: { ok: boolean; gaps: { box: string; expected: number; got: number }[] };
@@ -33,6 +57,7 @@ export interface CallingReport {
   trend: { unit: 'week' | 'day'; buckets: TrendBucket[] };
   /** The period just before this one, the same length: for the change shown on each rate. */
   previous?: { from: string; to: string; planned: number; picked_up: number; answered: number; success: number; picked_up_share: Rate; answered_share: Rate; success_rate: Rate };
+  telemetry?: ReportTelemetry;
 }
 export interface ReportCallRow {
   id: string; call_id: string | null; campaign_id: string; primary_id?: string; call_date: string | null; agent: string; campaign: string; caller_name: string; phone: string;
@@ -110,7 +135,7 @@ const COLORS = {
 @Component({
   selector: 'app-calling-report',
   standalone: true,
-  imports: [NeedDirective],
+  imports: [NeedDirective, HintComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:click)': 'onDocClick($event)', '(document:keydown.escape)': 'onEscape()' },
   template: `
@@ -162,7 +187,6 @@ const COLORS = {
         }
         <span class="cr-grow"></span>
         <span class="cr-meta">{{ campaign() ? 'Whole campaign · ' : '' }}{{ tzLabel() }}</span>
-        @if (source().ask) { <button type="button" class="cr-btn cr-ask" (click)="askOpen.set(!askOpen())" [attr.aria-expanded]="askOpen()"><span aria-hidden="true">✦</span> Ask about these calls</button> }
         <div class="cr-drop">
           <button type="button" class="cr-btn" (click)="place($event, true, 220); shareOpen.set(!shareOpen())" [disabled]="!r()" [attr.aria-expanded]="shareOpen()">Share <span aria-hidden="true">▾</span></button>
           @if (shareOpen()) {
@@ -175,49 +199,158 @@ const COLORS = {
         </div>
       </div>
 
-      @if (askOpen()) {
-        <aside class="cr-cop" role="dialog" aria-label="Ask about these calls">
-          <div class="cr-cop-head"><b>Ask about these calls</b><span class="cr-muted">Scope: {{ periodName() }}{{ box() ? ', ' + box()!.label : '' }}{{ logFiltered() ? ', filtered' : '' }}.</span>
-            <button type="button" class="cr-x" (click)="askOpen.set(false)" aria-label="Close"><span aria-hidden="true">✕</span></button></div>
-          <div class="cr-cop-body">
-            @for (m of chat(); track $index) {
-              <p class="cr-q">{{ m.q }}</p>
-              @if (m.a; as a) {
-                <div class="cr-a"><p>{{ a.text }}</p>@if (a.bullets.length) { <ul>@for (b of a.bullets; track $index) { <li>{{ b }}</li> }</ul> }
-                  @if (a.calls?.length) { <div class="cr-cop-chips">@for (c of a.calls!; track c.id) { <button type="button" class="cr-link" (click)="openById(c.id)">{{ c.label }}</button> }</div> }
-                  @if (a.actions.length) { <div class="cr-cop-chips">@for (x of a.actions; track x.label) { <button type="button" class="cr-btn" (click)="doAction(x)">{{ x.label }}</button> }</div> }
-                  <small class="cr-muted">{{ a.based }}</small></div>
-              } @else { <p class="cr-muted" role="status">Reading the calls…</p> }
-            } @empty { <p class="cr-muted">Ask a question about the calls in view.</p> }
-          </div>
-          <div class="cr-cop-chips">@for (s of suggestions(); track s) { <button type="button" class="cr-chip-s" (click)="ask(s)">{{ s }}</button> }</div>
-          <form class="cr-cop-in" (submit)="$event.preventDefault(); ask(askQ())"><input [value]="askQ()" (input)="askQ.set($any($event.target).value)" placeholder="e.g. Why were calls not successful?" aria-label="Your question"><button type="submit" class="cr-btn cr-primary" [disabled]="!askQ().trim()">Ask</button></form>
-        </aside>
-      }
       @if (error()) { <p class="cr-note bad" role="alert">{{ error() }} <button type="button" class="cr-link" (click)="load()">Try again</button></p> }
 
       @if (r(); as rep) {
         @if (mode() === 'dashboard' && pageFiltered()) {
           <p class="cr-note cr-filtered">Showing {{ filterSummary() }}. <button type="button" class="cr-link" (click)="clearScopeFilters()">Show all</button></p>
         }
-        @if (mode() === 'dashboard' && !campaign() && tasks(); as t) {
-          <div class="cr-tasks" role="group" aria-label="Action needed and active work">
-            <button type="button" (click)="source().openFollowUps?.()"><b>{{ num(t.follow_ups) }}</b> need action <small>{{ t.queued ?? 0 }} queued with the agent</small></button>
-            <button type="button" (click)="source().openCampaigns?.()"><b>{{ num(t.running_campaigns) }}</b> campaign{{ t.running_campaigns === 1 ? '' : 's' }} running</button>
-            <button type="button" (click)="open('in_progress', 'Not finished')"><b>{{ num(t.not_finished) }}</b> calls not finished</button>
+        @if (mode() === 'dashboard') {
+        @if (rep.telemetry; as tm) {
+          <div class="cr-wall" role="region" aria-label="Wall KPIs">
+            <div class="cr-kpi">
+              <div class="cr-kpi-top">
+                <span><i [class]="'cr-dot ' + kpiTone(tm.wall.answer_rate, 0.45, 0.25)"></i> Answer rate</span>
+                <app-hint text="Formula: answered_calls / contacts_dialled. High = clean CLI & prime hours. Low = spam-flagged DID or off-hours. Ideal: >= 45–60% (India B2B warm)."></app-hint>
+              </div>
+              <div class="cr-kpi-val">{{ pct(tm.wall.answer_rate) }}</div>
+              <div class="cr-kpi-sub">{{ num(rep.headline.answered) }}/{{ num(rep.headline.planned) }} connected · Target &ge; 45%</div>
+            </div>
+            <div class="cr-kpi">
+              <div class="cr-kpi-top">
+                <span><i [class]="'cr-dot ' + kpiTone(tm.wall.engagement_rate, 0.75, 0.55)"></i> Engagement</span>
+                <app-hint text="Formula: completed dialogues (>=4 turns) / answered. Low = slow Greeting TTFA or weak opener. Ideal: >= 75%, Short calls (<30s) <= 12%."></app-hint>
+              </div>
+              <div class="cr-kpi-val">{{ pct(tm.wall.engagement_rate) }}</div>
+              <div class="cr-kpi-sub">Short (&lt;30s): {{ pct(tm.wall.short_call_rate) }} · Target &ge; 75%</div>
+            </div>
+            <div class="cr-kpi">
+              <div class="cr-kpi-top">
+                <span><i [class]="'cr-dot ' + kpiTone(tm.wall.goal_positive_rate, 0.60, 0.40)"></i> Goal rate</span>
+                <app-hint text="Formula: goal_eval=positive / answered. Shows deterministic positive/partial/negative outcomes. Ideal: >= 60% positive, <= 20% partial."></app-hint>
+              </div>
+              <div class="cr-kpi-val">{{ pct(tm.wall.goal_positive_rate) }}</div>
+              <div class="cr-kpi-sub">Part {{ pct(tm.wall.goal_partial_rate) }} · Neg {{ pct(tm.wall.goal_negative_rate) }}</div>
+            </div>
+            <div class="cr-kpi">
+              <div class="cr-kpi-top">
+                <span><i [class]="'cr-dot ' + latTone(tm.wall.ttfa_p95_ms, 1400, 1900)"></i> Answer TTFA</span>
+                <app-hint text="Primary SLI = vad_hangover_ms + handoff_ms + response_ms + wire_ms (caller spoken turns). PSTN target: p50 <= 900ms, p95 <= 1400ms."></app-hint>
+              </div>
+              <div class="cr-kpi-val">{{ tm.wall.ttfa_p50_ms ?? '—' }} <small style="font-size:12px;color:var(--ds-text-muted)">/ {{ tm.wall.ttfa_p95_ms ?? '—' }} ms</small></div>
+              <div class="cr-kpi-sub">Greeting {{ tm.wall.greeting_ttfa_p50_ms ?? '—' }}ms · Target &le; 900/1400</div>
+            </div>
+            <div class="cr-kpi">
+              <div class="cr-kpi-top">
+                <span><i [class]="'cr-dot ' + costTone(tm.wall.cost_per_goal_inr, 18, 28)"></i> Cost / goal</span>
+                <app-hint text="All-in spend (STT+LLM+TTS+Telephony) / positive goals. Fix goal & answer rates before swapping models. Ideal: <= ₹15/goal."></app-hint>
+              </div>
+              <div class="cr-kpi-val">{{ tm.wall.cost_per_goal_inr != null ? ('₹' + tm.wall.cost_per_goal_inr) : '—' }}</div>
+              <div class="cr-kpi-sub">₹{{ tm.wall.cost_per_min_inr }}/min · Tech fail {{ pct(tm.wall.tech_fail_rate) }}</div>
+            </div>
           </div>
         }
-        @if (mode() === 'dashboard') {
         <!-- Compact Agent-style node flow graph with per-step breakdowns branching directly under each step -->
         <div class="cr-card cr-flow-card">
           <div class="cr-status-head">
             <span>Flow &amp; call status{{ unitName() ? ' · ' + unitName() : '' }}</span>
             <span class="cr-grow"></span>
             <span class="cr-muted">{{ num(rep.headline.planned) }} planned · {{ num(rep.stats.dials) }} dials · avg {{ mmss(rep.stats.avg_talk_seconds) }}</span>
+            @if (rep.telemetry) {
+              <button type="button" class="cr-toggle-btn" [attr.aria-expanded]="telemetryOpen()" (click)="telemetryOpen.set(!telemetryOpen())">
+                {{ telemetryOpen() ? 'Hide telemetry ▴' : 'Telemetry & cascade ▾' }}
+              </button>
+            }
             <button type="button" class="cr-toggle-btn" [attr.aria-expanded]="breakdownOpen()" (click)="breakdownOpen.set(!breakdownOpen())">
               {{ breakdownOpen() ? 'Hide breakdown ▴' : 'Show breakdown ▾' }}
             </button>
           </div>
+          @if (telemetryOpen() && rep.telemetry; as tm) {
+            @let wf = wfMode() === 'p50' ? tm.waterfall.p50 : tm.waterfall.p95;
+            <div class="cr-telem" role="region" aria-label="Cascaded pipeline telemetry and unit economics">
+              <div class="cr-tcard">
+                <div class="cr-thead">
+                  <span>Turn waterfall <app-hint text="Answer TTFA = vad_hangover_ms + handoff_ms + response_ms + wire_ms. Orchestrator gap = response_ms - (stt_ms + llm_ms + tts_first_chunk_ms)."></app-hint></span>
+                  <div class="seg" style="padding:1px">
+                    <button type="button" style="min-height:20px;padding:0 6px;font-size:10.5px" [class.on]="wfMode() === 'p50'" (click)="wfMode.set('p50')">p50</button>
+                    <button type="button" style="min-height:20px;padding:0 6px;font-size:10.5px" [class.on]="wfMode() === 'p95'" (click)="wfMode.set('p95')">p95</button>
+                  </div>
+                </div>
+                <div class="cr-wf-track" [title]="'Total Answer TTFA: ' + wf.total_ttfa_ms + 'ms'">
+                  <span [style.width.%]="wfPct(wf, wf.vad_hangover_ms)" style="background:#64748b" [title]="'VAD hangover ' + wf.vad_hangover_ms + 'ms'"></span>
+                  <span [style.width.%]="wfPct(wf, wf.handoff_ms)" style="background:#94a3b8" [title]="'Handoff ' + wf.handoff_ms + 'ms'"></span>
+                  <span [style.width.%]="wfPct(wf, wf.stt_ms)" style="background:#3b82f6" [title]="'STT ' + wf.stt_ms + 'ms'"></span>
+                  <span [style.width.%]="wfPct(wf, wf.llm_ms)" style="background:#f59e0b" [title]="'LLM ' + wf.llm_ms + 'ms'"></span>
+                  <span [style.width.%]="wfPct(wf, wf.tts_first_chunk_ms)" style="background:#10b981" [title]="'TTS ' + wf.tts_first_chunk_ms + 'ms'"></span>
+                  <span [style.width.%]="wfPct(wf, wf.wire_ms)" style="background:#8b5cf6" [title]="'Wire (server) ' + wf.wire_ms + 'ms'"></span>
+                  <span [style.width.%]="wfPct(wf, wf.orchestrator_gap_ms)" style="background:#ec4899" [title]="'Gap ' + wf.orchestrator_gap_ms + 'ms'"></span>
+                </div>
+                <div class="cr-wf-chips">
+                  <span class="cr-wf-chip"><i style="background:#64748b"></i>VAD <b>{{ wf.vad_hangover_ms }}ms</b></span>
+                  <span class="cr-wf-chip"><i style="background:#94a3b8"></i>Handoff <b>{{ wf.handoff_ms }}ms</b></span>
+                  <span class="cr-wf-chip"><i style="background:#3b82f6"></i>STT <b>{{ wf.stt_ms }}ms</b></span>
+                  <span class="cr-wf-chip"><i style="background:#f59e0b"></i>LLM <b>{{ wf.llm_ms }}ms</b></span>
+                  <span class="cr-wf-chip"><i style="background:#10b981"></i>TTS <b>{{ wf.tts_first_chunk_ms }}ms</b></span>
+                  <span class="cr-wf-chip"><i style="background:#8b5cf6"></i>Wire <b>{{ wf.wire_ms }}ms</b></span>
+                  <span class="cr-wf-chip"><i style="background:#ec4899"></i>Gap <b>{{ wf.orchestrator_gap_ms }}ms</b></span>
+                  <span class="cr-wf-chip">Response <b>{{ wf.response_ms }}ms</b></span>
+                </div>
+              </div>
+
+              <div class="cr-tcard">
+                <div class="cr-thead">
+                  <span>Step, Turn &amp; Sync Health <app-hint text="Per-step ok/error/empty/cancelled rates plus post-call analyze lag, redial lag, and Echo-Clarix count delta."></app-hint></span>
+                  <span class="mono" style="font-size:10.5px">Delta: {{ tm.health.echo_clarix_delta }}</span>
+                </div>
+                <div class="cr-wf-chips">
+                  <span class="cr-wf-chip">Empty STT <b>{{ pct(tm.health.empty_transcript_rate) }}</b></span>
+                  <span class="cr-wf-chip">Superseded <b>{{ pct(tm.health.superseded_rate) }}</b></span>
+                  <span class="cr-wf-chip">Failover <b>{{ pct(tm.health.failover_rate) }}</b></span>
+                  <span class="cr-wf-chip">Analyze p95 <b>{{ tm.health.analyze_lag_p95_s }}s</b></span>
+                  <span class="cr-wf-chip">Redial p95 <b>{{ tm.health.redial_lag_p95_s }}s</b></span>
+                  <span class="cr-wf-chip">Webhook err <b>{{ pct(tm.health.webhook_fail_rate) }}</b></span>
+                </div>
+                <table class="cr-st-tbl">
+                  <thead><tr><th>Stage</th><th>Model</th><th>OK</th><th>Empty</th><th>Cancel</th><th>Err</th></tr></thead>
+                  <tbody>
+                    @for (st of tm.health.steps; track st.stage) {
+                      <tr>
+                        <td><b class="mono">{{ st.stage.toUpperCase() }}</b></td>
+                        <td class="cr-muted">{{ st.model }}</td>
+                        <td>{{ pct(st.ok_rate) }}</td>
+                        <td>{{ pct(st.empty_rate) }}</td>
+                        <td>{{ pct(st.cancelled_rate) }}</td>
+                        <td>{{ pct(st.error_rate) }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="cr-tcard">
+                <div class="cr-thead">
+                  <span>Unit Economics &amp; Speech <app-hint text="Stage Cost Share (STT/LLM/TTS/Telephony) from audio_ms, chars & CDR, plus Talk Min/Goal and Agent Verbosity."></app-hint></span>
+                  <span class="mono" style="font-size:10.5px">{{ '$' + tm.economics.cost_per_min_usd.toFixed(3) }}/m</span>
+                </div>
+                <div class="cr-wf-track" title="Stage Cost Share %">
+                  <span [style.width.%]="tm.economics.stage_share.stt" style="background:#3b82f6" [title]="'STT ' + tm.economics.stage_share.stt + '%'"></span>
+                  <span [style.width.%]="tm.economics.stage_share.llm" style="background:#f59e0b" [title]="'LLM ' + tm.economics.stage_share.llm + '%'"></span>
+                  <span [style.width.%]="tm.economics.stage_share.tts" style="background:#10b981" [title]="'TTS ' + tm.economics.stage_share.tts + '%'"></span>
+                  <span [style.width.%]="tm.economics.stage_share.telephony" style="background:#64748b" [title]="'Telephony ' + tm.economics.stage_share.telephony + '%'"></span>
+                </div>
+                <div class="cr-wf-chips">
+                  <span class="cr-wf-chip"><i style="background:#3b82f6"></i>STT <b>{{ tm.economics.stage_share.stt }}%</b></span>
+                  <span class="cr-wf-chip"><i style="background:#f59e0b"></i>LLM <b>{{ tm.economics.stage_share.llm }}%</b></span>
+                  <span class="cr-wf-chip"><i style="background:#10b981"></i>TTS <b>{{ tm.economics.stage_share.tts }}%</b></span>
+                  <span class="cr-wf-chip"><i style="background:#64748b"></i>Tel <b>{{ tm.economics.stage_share.telephony }}%</b></span>
+                  <span class="cr-wf-chip">Min/goal <b>{{ tm.economics.talk_min_per_goal ?? '—' }}m</b></span>
+                  <span class="cr-wf-chip">Verbosity <b>{{ tm.economics.avg_tts_chars }} ch</b></span>
+                  <span class="cr-wf-chip">Talk ratio <b>{{ tm.economics.talk_ratio }}x</b></span>
+                  <span class="cr-wf-chip">Complete <b>{{ pct(tm.wall.results_completeness) }}</b></span>
+                </div>
+              </div>
+            </div>
+          }
           <div class="cr-bar" role="img" [attr.aria-label]="'Call status of ' + rep.headline.planned + ' planned calls'">
             @for (g of groups(); track g.key) { @if (g.count) { <span [style.width.%]="g.width" [style.background]="g.color" [title]="g.label + ': ' + g.count + ' (' + pct(g.width / 100) + ' of planned)'"></span> } }
           </div>
@@ -305,28 +438,10 @@ const COLORS = {
           </div>
           <div class="cr-log-head">
             <input class="cr-search" type="search" [placeholder]="campaign() ? 'Search rows, phones…' : 'Search caller, agent, phone…'" [value]="search()" (input)="setSearch($any($event.target).value)" aria-label="Search calls">
-            <button type="button" class="cr-btn cr-fbtn" [class.on]="colFiltersOpen() || activeColFilterCount() > 0" [attr.aria-expanded]="colFiltersOpen()" (click)="colFiltersOpen.set(!colFiltersOpen())" title="Toggle column filter icons">
-              Filters
-              @if (activeColFilterCount() > 0) { <span class="cr-fbadge">{{ activeColFilterCount() }}</span> }
-            </button>
             @if (logFiltered()) { <button type="button" class="cr-link" (click)="clearLogFilters()">Clear ({{ activeFilterCount() }})</button> }
             <span class="cr-muted">{{ num(drillTotal()) }} {{ campaign() ? 'row' : 'call' }}{{ drillTotal() === 1 ? '' : 's' }}</span>
             <span class="cr-grow"></span>
             @if (source().openCallLogs && mode() === 'dashboard') { <button type="button" class="cr-link" (click)="source().openCallLogs!(scope(), box()?.key ?? 'uploaded')">Open Call logs <span aria-hidden="true">→</span></button> }
-            @if (source().rerun && drillTotal()) {
-              <div class="cr-drop">
-                <button need="calls:edit" type="button" class="cr-btn" [attr.aria-expanded]="rerunOpen()" (click)="place($event, true, 320); rerunOpen.set(!rerunOpen()); rerunMsg.set('')" title="Re-run answer extraction from transcripts">Re-run</button>
-                @if (rerunOpen()) {
-                  <div class="cr-menu cr-rerun" role="region" data-popover="true" aria-label="Re-run answers" [style]="menuStyle()">
-                    <b>Re-run answers for {{ num(drillTotal()) }} call{{ drillTotal() === 1 ? '' : 's' }}?</b>
-                    <span class="cr-muted">Re-extract answers from existing transcripts. No calls are placed.</span>
-                    @if (rerunMsg()) { <span class="cr-ok" role="status">{{ rerunMsg() }}</span> }
-                    <div class="cr-pick-foot"><button type="button" class="cr-link" (click)="rerunOpen.set(false)">Close</button><span class="cr-grow"></span>
-                      <button type="button" class="cr-btn cr-primary" [disabled]="rerunBusy()" (click)="rerun()">{{ rerunBusy() ? 'Re-running…' : 'Re-run' }}</button></div>
-                  </div>
-                }
-              </div>
-            }
             <button need="calls:export" type="button" class="cr-btn" (click)="exportBox()" [title]="'Export the ' + drillTotal() + ' calls shown, with these filters'">Export</button>
           </div>
           <div class="cr-scroll">
@@ -778,7 +893,25 @@ export class CallingReportComponent {
 
   /** Breakdown tree shown by default beneath each node; user can collapse it. */
   protected readonly breakdownOpen = signal(true);
-  protected readonly colFiltersOpen = signal(false);
+  protected readonly telemetryOpen = signal(false);
+  protected readonly wfMode = signal<'p50' | 'p95'>('p50');
+  protected readonly colFiltersOpen = signal(true);
+
+  protected wfPct(wf: WaterfallPercentile, v: number): number {
+    return wf.total_ttfa_ms > 0 ? Math.max(2, Math.round((v / wf.total_ttfa_ms) * 100)) : 0;
+  }
+  protected kpiTone(v: number | null | undefined, good: number, warn: number): string {
+    if (v == null) return '';
+    return v >= good ? 'good' : v >= warn ? 'warn' : 'bad';
+  }
+  protected latTone(v: number | null | undefined, goodMax: number, warnMax: number): string {
+    if (v == null) return '';
+    return v <= goodMax ? 'good' : v <= warnMax ? 'warn' : 'bad';
+  }
+  protected costTone(v: number | null | undefined, goodMax: number, warnMax: number): string {
+    if (v == null) return '';
+    return v <= goodMax ? 'good' : v <= warnMax ? 'warn' : 'bad';
+  }
   protected readonly activeColFilterCount = computed(() => Object.values(this.colFilters()).filter((v) => isOn(v)).length);
   protected readonly logTabs = computed(() => {
     const rep = this.r(); if (!rep) return [];

@@ -61,9 +61,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
   readonly reportSource: CallingReportSource = {
     report: (sc, f) => this.api.callingReport(sc, f),
     calls: (sc, box, skip, limit, f) => this.api.callingReportCalls(sc, box, skip, limit, f),
-    ask: (sc, box, f, q) => this.api.askCalls(sc, box, f, q),
     exportXlsx: (sc, box, f) => this.api.callingReportExport(sc, box, f),
-    rerun: (sc, box, f) => this.api.rerunCalls(sc, box, f),
     testNumbers: () => this.api.reportTestNumbers(),
     saveTestNumbers: (n) => this.api.saveReportTestNumbers(n),
     openFollowUps: () => this.router.navigate(['/follow-ups']),

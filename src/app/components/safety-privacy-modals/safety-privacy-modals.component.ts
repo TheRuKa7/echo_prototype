@@ -1,4 +1,4 @@
-import { Component, HostListener, computed, effect, input, output, signal } from '@angular/core';
+import { Component, HostListener, computed, effect, input, output, signal, untracked } from '@angular/core';
 import { IconComponent } from '../icon/icon.component';
 
 export interface GuardrailsConfig {
@@ -296,15 +296,11 @@ export class SafetyPrivacyModalsComponent {
   constructor() {
     effect(() => {
       const m = this.mode();
-      if (m === 'pii') {
-        this.piiDraft.set([...new Set(this.piiCategories() || [])]);
-      } else if (m === 'guardrails') {
-        const g = this.guardrails();
-        this.guardDraft.set({
-          input: [...new Set(g?.input || [])],
-          output: [...new Set(g?.output || [])],
-        });
-      }
+      const pii = this.piiCategories(); const g = this.guardrails();
+      untracked(() => {
+        if (m === 'pii') this.piiDraft.set([...new Set(pii || [])]);
+        else if (m === 'guardrails') this.guardDraft.set({ input: [...new Set(g?.input || [])], output: [...new Set(g?.output || [])] });
+      });
     });
   }
 

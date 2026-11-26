@@ -12,29 +12,69 @@ import { toE164, isValidE164 } from '../../utils/phone';
 import { clock } from '../../utils/format';
 import { EnginePanelComponent, EngineConfig, DEFAULT_ENGINE } from '../../components/engine-panel/engine-panel.component';
 
-const STS_MODEL_RE = /gemini.*(live|native)|vertex/i;
-const STS_METRICS: Record<string, { latency: string; cost: string; humanness: string; intelligence: string; accuracy: string }> = {
-  'gemini-live-2.5-flash': {
-    latency: 'About 0.5–0.8 s audio-to-audio (native)',
-    cost: '~$0.035–0.07 / min (Vertex Live pricing varies by region)',
-    humanness: 'Native audio; natural barge-in on Live',
-    intelligence: 'Gemini 2.5 Flash Live reasoning',
-    accuracy: 'Multilingual; follows caller language switches',
-  },
-  'gemini-3.8-live': {
-    latency: 'About 0.4–0.7 s audio-to-audio (native)',
-    cost: 'Vertex Gemini Live · see current list price',
-    humanness: 'Gemini 3.8 Live native audio',
-    intelligence: 'Stronger live reasoning than 2.5 Flash',
-    accuracy: 'Multilingual India + global',
-  },
-  'gemini-3.8-live-thinking': {
-    latency: 'About 0.7–1.2 s (extended thinking)',
-    cost: 'Higher than Live base · thinking tokens billed',
-    humanness: 'Same Live voices; longer think before speak',
-    intelligence: 'Extended thinking for hard turns',
-    accuracy: 'Best for disputes / multi-line calls',
-  },
+export interface ModelEntry {
+  id: string;
+  label: string;
+  vendor: string;
+  latency_ms?: number;
+  cost_per_min?: number;
+  voices?: string[];
+}
+
+const FALLBACK_VOICE_META: Record<string, { desc: string; recommended?: boolean }> = {
+  'Kore': { desc: 'Warm', recommended: true },
+  'Aoede': { desc: 'Clear' },
+  'Leda': { desc: 'Calm' },
+  'Zephyr': { desc: 'Bright' },
+  'Puck': { desc: 'Lively' },
+  'Charon': { desc: 'Deep' },
+  'Fenrir': { desc: 'Firm' },
+  'Orus': { desc: 'Steady' },
+  'marin': { desc: 'Natural', recommended: true },
+  'cedar': { desc: 'Warm' },
+  'alloy': { desc: 'Neutral' },
+  'ash': { desc: 'Crisp' },
+  'ballad': { desc: 'Smooth' },
+  'coral': { desc: 'Friendly' },
+  'sage': { desc: 'Calm' },
+  'shimmer': { desc: 'Bright' },
+  'verse': { desc: 'Polished' },
+  'Ara': { desc: 'Warm', recommended: true },
+  'Eve': { desc: 'Crisp' },
+  'Leo': { desc: 'Steady' },
+  'Rex': { desc: 'Deep' },
+  'Sal': { desc: 'Calm' },
+  'tiffany': { desc: 'Clear', recommended: true },
+  'matthew': { desc: 'Steady' },
+  'amy': { desc: 'Warm' },
+  'anushka': { desc: 'Warm', recommended: true },
+  'anushka (female)': { desc: 'Warm', recommended: true },
+  'manisha': { desc: 'Clear' },
+  'manisha (female)': { desc: 'Clear' },
+  'vidya': { desc: 'Calm' },
+  'vidya (female)': { desc: 'Calm' },
+  'arya': { desc: 'Bright' },
+  'arya (female)': { desc: 'Bright' },
+  'abhilash': { desc: 'Steady' },
+  'abhilash (male)': { desc: 'Steady' },
+  'karun': { desc: 'Deep' },
+  'karun (male)': { desc: 'Deep' },
+  'hitesh': { desc: 'Crisp' },
+  'hitesh (male)': { desc: 'Crisp' },
+  'thalia': { desc: 'Warm', recommended: true },
+  'andromeda': { desc: 'Clear' },
+  'helena': { desc: 'Calm' },
+  'apollo': { desc: 'Deep' },
+  'arcas': { desc: 'Steady' },
+  'en-IN-NeerjaNeural': { desc: 'Warm', recommended: true },
+  'en-IN-PrabhatNeural': { desc: 'Clear' },
+  'hi-IN-SwaraNeural': { desc: 'Natural', recommended: true },
+};
+
+const STS_METRICS: Record<string, { latency: string; cost: string; latency_ms: number; cost_per_min: number }> = {
+  'gemini-live-2.5-flash': { latency: 'Native ~580 ms audio-to-audio', cost: '~$0.048 / min', latency_ms: 580, cost_per_min: 0.048 },
+  'gemini-3.8-live': { latency: 'Native ~490 ms audio-to-audio', cost: '~$0.052 / min', latency_ms: 490, cost_per_min: 0.052 },
+  'gemini-3.8-live-thinking': { latency: 'Extended ~880 ms thinking turn', cost: '~$0.078 / min', latency_ms: 880, cost_per_min: 0.078 },
 };
 
 @Component({
@@ -87,6 +127,7 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
   engineOpen = signal(false);
   /** On: the engine settings below override the agent's for this test call only. */
   override = signal(false);
+  cascadeStage = signal<'stt' | 'llm' | 'tts'>('stt');
   engine = signal<EngineConfig>({ ...DEFAULT_ENGINE });
   catalog = signal<Record<string, any>>({});
   readonly LANGS = [
@@ -96,33 +137,103 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
   ] as const;
   presets = computed(() => ((this.catalog()['presets'] || []) as any[]).filter((p) => p.key !== 'custom'));
   cascadePresets = computed(() => this.presets().filter((p: any) => (p.engine?.mode || 'pipeline') !== 's2s'));
-  stsModels = computed(() => this.modelList('s2s').filter((m) => STS_MODEL_RE.test(m.id) || STS_MODEL_RE.test(m.label) || /google/i.test(m.vendor)));
-  presetMetrics = computed(() => {
-    const e = this.engine();
-    if (e.mode === 's2s') return STS_METRICS[e.s2s] || STS_METRICS['gemini-3.8-live'];
-    return this.presets().find((p: any) => p.key === e.preset)?.metrics || null;
-  });
-  visualMetrics = computed(() => {
-    const m = this.presetMetrics();
-    if (!m) return [] as { key: string; tag: string; bars: number; tip: string }[];
-    const score = (text: string, kind: string): number => {
-      const s = String(text || '').toLowerCase();
-      if (kind === 'speed') return /0\.[3-6]|fast|very low|sub/.test(s) ? 5 : /0\.[7-9]|low|balanced/.test(s) ? 4 : /1\.|moderate/.test(s) ? 3 : 3;
-      if (kind === 'cost') return /0\.0[1-3]|low|rs\s*1|cheapest/.test(s) ? 5 : /0\.0[4-6]|rs\s*[2-3]|moderate/.test(s) ? 4 : /high|thinking/.test(s) ? 2 : 3;
-      if (kind === 'voice') return /native|natural|3\.8|expressive/.test(s) ? 5 : /good|clear/.test(s) ? 4 : 3;
-      if (kind === 'iq') return /thinking|stronger|frontier|high|best/.test(s) ? 5 : /flash|balanced|good/.test(s) ? 4 : 3;
-      return /best|multi|high|india/.test(s) ? 5 : 4;
+  stsModels = computed(() => this.modelList('s2s'));
+
+  modelMetric(kind: 's2s' | 'stt' | 'llm' | 'tts', m?: ModelEntry | null): { latencyMs: number; costPerMin: number; latPct: number; costPct: number } {
+    const fallbackLat = kind === 's2s' ? 580 : kind === 'stt' ? 160 : kind === 'llm' ? 450 : 200;
+    const fallbackCost = kind === 's2s' ? 0.052 : kind === 'stt' ? 0.007 : kind === 'llm' ? 0.012 : 0.015;
+    const latencyMs = m?.latency_ms ?? STS_METRICS[m?.id || '']?.latency_ms ?? fallbackLat;
+    const costPerMin = m?.cost_per_min ?? STS_METRICS[m?.id || '']?.cost_per_min ?? fallbackCost;
+    const latMax = kind === 's2s' ? 1100 : kind === 'llm' ? 950 : 350;
+    const costMax = kind === 's2s' ? 0.13 : 0.05;
+    return {
+      latencyMs,
+      costPerMin,
+      latPct: Math.max(10, Math.min(100, Math.round((latencyMs / latMax) * 100))),
+      costPct: Math.max(10, Math.min(100, Math.round((costPerMin / costMax) * 100))),
     };
-    const latTag = String(m.latency || '').match(/[\d.–-]+\s*s/)?.[0] || this.short(m.latency).slice(0, 10);
-    const costTag = this.perMin(m.cost) || (String(m.cost || '').toLowerCase().includes('high') ? '$$$' : '$$');
-    return [
-      { key: 'Speed', tag: latTag, bars: score(m.latency, 'speed'), tip: m.latency || 'Audio-to-audio response latency' },
-      { key: 'Cost', tag: costTag, bars: score(m.cost, 'cost'), tip: m.cost || 'Estimated per-minute cost' },
-      { key: 'Voice', tag: `${score(m.humanness, 'voice')}/5`, bars: score(m.humanness, 'voice'), tip: m.humanness || 'Voice naturalness & barge-in' },
-      { key: 'IQ', tag: `${score((m as any).intelligence || '', 'iq')}/5`, bars: score((m as any).intelligence || '', 'iq'), tip: (m as any).intelligence || 'Reasoning ability' },
-      { key: 'Accuracy', tag: `${score(m.accuracy, 'acc')}/5`, bars: score(m.accuracy, 'acc'), tip: m.accuracy || 'Transcription & extraction accuracy' },
-    ];
+  }
+
+  stageSummary = computed(() => {
+    const e = this.engine();
+    const sttM = this.modelList('stt').find((x) => x.id === e.stt);
+    const llmM = this.modelList('llm').find((x) => x.id === e.llm);
+    const ttsM = this.modelList('tts').find((x) => x.id === e.tts);
+    const stt = this.modelMetric('stt', sttM);
+    const llm = this.modelMetric('llm', llmM);
+    const tts = this.modelMetric('tts', ttsM);
+    const s2sM = this.modelList('s2s').find((x) => x.id === e.s2s);
+    const s2s = this.modelMetric('s2s', s2sM);
+
+    if (e.mode === 's2s') {
+      return {
+        mode: 's2s' as const,
+        totalLatency: s2s.latencyMs,
+        totalCost: s2s.costPerMin,
+        costPct: Math.max(8, Math.min(100, Math.round((s2s.costPerMin / 0.15) * 100))),
+        latPct: Math.max(8, Math.min(100, Math.round((s2s.latencyMs / 1500) * 100))),
+        stages: [] as { key: 'stt' | 'llm' | 'tts'; label: string; icon: string; model: string; vendor: string; latencyMs: number; costPerMin: number; costShare: number; latShare: number; color: string }[],
+      };
+    }
+    const totalLatency = stt.latencyMs + llm.latencyMs + tts.latencyMs;
+    const totalCost = +(stt.costPerMin + llm.costPerMin + tts.costPerMin).toFixed(3);
+    const costBase = Math.max(totalCost, 0.10);
+    const latBase = Math.max(totalLatency, 1500);
+    return {
+      mode: 'pipeline' as const,
+      totalLatency,
+      totalCost,
+      costPct: Math.max(8, Math.min(100, Math.round((totalCost / 0.10) * 100))),
+      latPct: Math.max(8, Math.min(100, Math.round((totalLatency / 1500) * 100))),
+      stages: [
+        { key: 'stt' as const, label: 'STT', icon: 'ear', model: sttM?.label || e.stt, vendor: sttM?.vendor || '', latencyMs: stt.latencyMs, costPerMin: stt.costPerMin, costShare: Math.round((stt.costPerMin / costBase) * 100), latShare: Math.round((stt.latencyMs / latBase) * 100), color: '#3b82f6' },
+        { key: 'llm' as const, label: 'LLM', icon: 'brain', model: llmM?.label || e.llm, vendor: llmM?.vendor || '', latencyMs: llm.latencyMs, costPerMin: llm.costPerMin, costShare: Math.round((llm.costPerMin / costBase) * 100), latShare: Math.round((llm.latencyMs / latBase) * 100), color: '#f59e0b' },
+        { key: 'tts' as const, label: 'TTS', icon: 'speak', model: ttsM?.label || e.tts, vendor: ttsM?.vendor || '', latencyMs: tts.latencyMs, costPerMin: tts.costPerMin, costShare: Math.round((tts.costPerMin / costBase) * 100), latShare: Math.round((tts.latencyMs / latBase) * 100), color: '#10b981' },
+      ],
+    };
   });
+
+  lastTurnCascade = computed(() => {
+    const sum = this.stageSummary();
+    const vad = this.engine().turn?.endpoint_ms || 350;
+    const handoff = 14;
+    const wire = 16;
+    const stt = sum.mode === 'pipeline' ? (sum.stages.find((s) => s.key === 'stt')?.latencyMs || 0) : 0;
+    const llm = sum.mode === 'pipeline' ? (sum.stages.find((s) => s.key === 'llm')?.latencyMs || 0) : sum.totalLatency;
+    const tts = sum.mode === 'pipeline' ? (sum.stages.find((s) => s.key === 'tts')?.latencyMs || 0) : 0;
+    const response = sum.totalLatency + (sum.mode === 'pipeline' ? 12 : 0);
+    const ttfa = vad + handoff + response + wire;
+    return {
+      mode: sum.mode,
+      vad,
+      handoff,
+      stt,
+      llm,
+      tts,
+      wire,
+      response,
+      ttfa,
+      estCost: sum.totalCost,
+    };
+  });
+
+  voiceInfo(v: string): { id: string; name: string; desc: string; recommended: boolean } {
+    const meta = (this.catalog()['voice_meta'] || {})[v] || FALLBACK_VOICE_META[v] || {};
+    const name = String(v || '').replace(/\s*\((female|male)\)/i, '').trim() || v;
+    const desc = meta.desc || (v.toLowerCase().includes('library') ? 'Custom' : 'Clear');
+    return { id: v, name, desc, recommended: !!meta.recommended };
+  }
+
+  selectStageModel(stage: 'stt' | 'llm' | 'tts', id: string): void {
+    const patch: Partial<EngineConfig> = { [stage]: id, preset: 'custom' };
+    this.patchEngine(patch);
+    if (stage === 'tts') this.fixVoice();
+  }
+
+  stageSelectedId(stage: 'stt' | 'llm' | 'tts'): string {
+    return this.engine()[stage];
+  }
+
   engineVoices = computed(() => {
     const e = this.engine();
     if (e.mode === 's2s') return this.stsModels().find((x) => x.id === e.s2s)?.voices || [];
@@ -134,7 +245,8 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
     const name = (kind: string, id?: string) => (this.modelList(kind).find((x) => x.id === id)?.label || id || 'Default').split(' · ')[0].replace(/\s*\(.*?\)/g, '');
     return e.mode === 's2s' ? name('s2s', e.s2s) : [name('stt', e.stt), name('llm', e.llm), name('tts', e.tts)].join(' · ');
   });
-  modelList(kind: string): { id: string; label: string; vendor: string; voices?: string[] }[] { return this.catalog()[kind] || []; }
+  modelList(kind: string): ModelEntry[] { return this.catalog()[kind] || []; }
+  fmtCost(n?: number): string { return `$${(n ?? 0).toFixed(3)}/m`; }
   short(x: string): string { return String(x || '').split(/ \(|;| per call| · /)[0]; }
   perMin(cost?: string): string {
     const rs = cost?.match(/Rs\s*([\d.]+)/); if (rs) return `₹${rs[1]} / min`;

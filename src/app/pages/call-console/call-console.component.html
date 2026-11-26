@@ -134,6 +134,18 @@
         <span class="card-title"><app-icon name="wave" [size]="14"></app-icon> Activity</span>
       </div>
       <div class="pane-scroll">
+        @if (turns().length > 0) {
+          @let c = lastTurnCascade();
+          <div class="cc-turn-cascade">
+            <span>Turn cascade (last): <b>TTFA {{ c.ttfa }} ms</b> · resp {{ c.response }} ms</span>
+            <span>
+              vad {{ c.vad }} · ho {{ c.handoff }}
+              @if (c.mode === 'pipeline') { · stt {{ c.stt }} · llm {{ c.llm }} · tts1 {{ c.tts }} }
+              @else { · s2s {{ c.llm }} }
+              · wire {{ c.wire }} ms · ~${{ c.estCost.toFixed(3) }}/m
+            </span>
+          </div>
+        }
         @if (events().length === 0) {
           <div class="event">
             <span class="event-time">--:--</span><span class="event-dot info"></span>
@@ -183,27 +195,27 @@
 
   @if (engineOpen()) {
     <div class="modal-backdrop" (click)="engineOpen.set(false)">
-      <div class="modal agent-modal vm-modal" role="dialog" aria-modal="true" aria-label="Voice and model" (click)="$event.stopPropagation()">
+      <div class="modal agent-modal vm-modal" role="dialog" aria-modal="true" aria-label="Voice settings" (click)="$event.stopPropagation()">
         <div class="modal-head">
-          <div>
-            <div class="modal-title">Voice</div>
+          <div style="display:flex; align-items:center; gap:10px">
+            <div class="modal-title">Voice settings</div>
           </div>
-          <label class="ep-override" style="margin-left:auto; margin-right:10px">
-            <span class="switch"><input type="checkbox" [checked]="override()" (change)="toggleOverride($any($event.target).checked)" /><i></i></span>
-            Test override
-          </label>
+          <div class="seg" role="group" aria-label="Voice setting source" style="margin-left:auto; margin-right:10px">
+            <button type="button" [class.on]="!override()" [attr.aria-pressed]="!override()" (click)="toggleOverride(false)">Agent default</button>
+            <button type="button" [class.on]="override()" [attr.aria-pressed]="override()" (click)="toggleOverride(true)">Test</button>
+          </div>
           <button type="button" class="btn-icon" aria-label="Close" (click)="engineOpen.set(false)"><app-icon name="close" [size]="16"></app-icon></button>
         </div>
         <div class="modal-body vm-body">
           <section class="set-sec">
-            <div class="set-title">How it talks</div>
+            <div class="set-title">Architecture</div>
             <div class="vm-arch" role="radiogroup" aria-label="Speech architecture">
               <div class="vm-mode-wrap">
                 <button type="button" role="radio" [attr.aria-checked]="engine().mode === 's2s'" [class.on]="engine().mode === 's2s'" (click)="setMode2('s2s')">
                   <span class="vm-arch-ico" aria-hidden="true"><app-icon name="wave" [size]="18"></app-icon></span>
-                  <span class="vm-arch-copy"><b>Live</b></span>
+                  <span class="vm-arch-copy"><b>Live (STS)</b><small>Direct audio</small></span>
                 </button>
-                <button type="button" class="tip vm-tip-abs" data-tip="Single speech-to-speech model listens and speaks directly" aria-label="About Live">i</button>
+                <span class="vm-tip-abs"><app-hint text="Single speech-to-speech model listens and speaks directly"></app-hint></span>
               </div>
               <div class="vm-mode-wrap">
                 <button type="button" role="radio" [attr.aria-checked]="engine().mode === 'pipeline'" [class.on]="engine().mode === 'pipeline'" (click)="setMode2('pipeline')">
@@ -212,132 +224,199 @@
                     <i><app-icon name="brain" [size]="14"></app-icon></i><em></em>
                     <i><app-icon name="speak" [size]="14"></app-icon></i>
                   </span>
-                  <span class="vm-arch-copy"><b>Cascade</b></span>
+                  <span class="vm-arch-copy"><b>Cascade</b><small>STT → LLM → TTS</small></span>
                 </button>
-                <button type="button" class="tip vm-tip-abs" data-tip="Separate STT, LLM, and TTS pipeline stages" aria-label="About Cascade">i</button>
+                <span class="vm-tip-abs"><app-hint text="Separate STT, LLM, and TTS pipeline stages"></app-hint></span>
               </div>
             </div>
           </section>
 
-          @if (visualMetrics(); as gauges) {
-            @if (gauges.length) {
-              <section class="vm-metrics" aria-label="Metrics">
-                <div class="vm-gauges">
-                  @for (g of gauges; track g.key) {
-                    <div class="vm-gauge">
-                      <div class="vm-gauge-top">
-                        <b>{{ g.key }}</b>
-                        <button type="button" class="tip" [attr.data-tip]="g.tip" [attr.aria-label]="'About ' + g.key">i</button>
-                      </div>
-                      <div class="vm-bars" role="img" [attr.aria-label]="g.key + ': ' + g.bars + ' out of 5'">
-                        @for (step of [1, 2, 3, 4, 5]; track step) {
-                          <i [class.on]="step <= g.bars"></i>
-                        }
-                      </div>
-                      <span class="vm-gauge-val mono">{{ g.tag }}</span>
-                    </div>
+          @if (stageSummary(); as sum) {
+            <section class="vapi-bar" aria-label="Cost and latency metrics">
+              <div class="vapi-meter">
+                <div class="vapi-mhead">
+                  <span>Cost <app-hint text="Estimated vendor cost per call minute across active stage(s)."></app-hint></span>
+                  <b class="mono">~${{ sum.totalCost.toFixed(3) }}/min</b>
+                </div>
+                <div class="vapi-track">
+                  @if (sum.mode === 'pipeline') {
+                    @for (st of sum.stages; track st.key) {
+                      <span [style.width.%]="st.costShare" [style.background]="st.color" [title]="st.label + ': ' + fmtCost(st.costPerMin)"></span>
+                    }
+                  } @else {
+                    <span [style.width.%]="sum.costPct" style="background: #10b981"></span>
                   }
                 </div>
-              </section>
-            }
+                @if (sum.mode === 'pipeline') {
+                  <div class="vapi-legend">
+                    @for (st of sum.stages; track st.key) {
+                      <span><i [style.background]="st.color"></i>{{ st.label }} {{ fmtCost(st.costPerMin) }}</span>
+                    }
+                  </div>
+                }
+              </div>
+              <div class="vapi-meter">
+                <div class="vapi-mhead">
+                  <span>Latency <app-hint text="Expected response latency budget (audio-to-audio or STT + LLM + TTS)."></app-hint></span>
+                  <b class="mono">~{{ sum.totalLatency }} ms</b>
+                </div>
+                <div class="vapi-track">
+                  @if (sum.mode === 'pipeline') {
+                    @for (st of sum.stages; track st.key) {
+                      <span [style.width.%]="st.latShare" [style.background]="st.color" [title]="st.label + ': ' + st.latencyMs + ' ms'"></span>
+                    }
+                  } @else {
+                    <span [style.width.%]="sum.latPct" style="background: #3b82f6"></span>
+                  }
+                </div>
+                @if (sum.mode === 'pipeline') {
+                  <div class="vapi-legend">
+                    @for (st of sum.stages; track st.key) {
+                      <span><i [style.background]="st.color"></i>{{ st.label }} {{ st.latencyMs }}ms</span>
+                    }
+                  </div>
+                }
+              </div>
+            </section>
           }
 
           @if (engine().mode === 's2s') {
             <section class="set-sec">
-              <div class="set-title">Gemini Live</div>
-              <div class="set-grid">
-                <label class="field">
-                  <span class="field-label">Model</span>
-                  <select class="select" [ngModel]="engine().s2s" (ngModelChange)="patchEngine({ s2s: $event }); fixVoice()">
-                    @for (m of stsModels(); track m.id) { <option [value]="m.id">{{ m.label }}</option> }
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="field-label">Voice</span>
-                  <select class="select" [ngModel]="engine().voice" (ngModelChange)="patchEngine({ voice: $event })">
-                    <option value="">Model default</option>
-                    @for (v of engineVoices(); track v) { <option [value]="v">{{ v }}</option> }
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="field-label">Language</span>
-                  <select class="select" [ngModel]="engine().language || 'en-IN'" (ngModelChange)="patchEngine({ language: $event })">
-                    @for (l of LANGS; track l[0]) { <option [value]="l[0]">{{ l[1] }}</option> }
-                  </select>
-                </label>
-                <label class="field">
-                  <span class="field-label">Creativity <span class="mono">{{ engine().temperature }}</span></span>
-                  <input type="range" min="0" max="1" step="0.1" [ngModel]="engine().temperature" (ngModelChange)="patchEngine({ temperature: +$event })" aria-label="Creativity" />
-                </label>
+              <div class="set-title">Models (Cost &amp; Latency)</div>
+              <div class="vm-table-wrap">
+                <table class="vm-table" role="radiogroup" aria-label="Speech to speech models">
+                  <thead>
+                    <tr><th>Model</th><th>Provider</th><th>Latency</th><th>Cost / min</th></tr>
+                  </thead>
+                  <tbody>
+                    @for (m of stsModels(); track m.id) {
+                      @let mt = modelMetric('s2s', m);
+                      <tr [class.on]="engine().s2s === m.id" tabindex="0" role="radio" [attr.aria-checked]="engine().s2s === m.id"
+                          (click)="patchEngine({ s2s: m.id, preset: 'custom' }); fixVoice()"
+                          (keydown.enter)="patchEngine({ s2s: m.id, preset: 'custom' }); fixVoice()">
+                        <td><b>{{ m.label }}</b></td>
+                        <td class="vm-muted">{{ m.vendor }}</td>
+                        <td>
+                          <div class="vm-tmetric">
+                            <span class="mono">{{ mt.latencyMs }}ms</span>
+                            <span class="vm-mbar"><i [style.width.%]="mt.latPct" style="background:#3b82f6"></i></span>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="vm-tmetric">
+                            <span class="mono">${{ mt.costPerMin.toFixed(3) }}</span>
+                            <span class="vm-mbar"><i [style.width.%]="mt.costPct" style="background:#10b981"></i></span>
+                          </div>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
               </div>
             </section>
           } @else {
             <section class="set-sec">
-              <div class="set-title">Preset</div>
-              <div class="vm-presets" role="radiogroup" aria-label="Cascade preset">
+              <div class="set-title">Presets</div>
+              <div class="vm-presets-compact" role="radiogroup" aria-label="Cascade preset">
                 @for (pr of cascadePresets(); track pr.key) {
-                  <div class="vm-preset-wrap">
-                    <button type="button" role="radio" [attr.aria-checked]="engine().preset === pr.key" [class.on]="engine().preset === pr.key" (click)="pickPreset(pr.key)" [title]="pr.meta">
-                      <span class="preset-head">
-                        <span class="preset-name">{{ pr.label }}</span>
-                      </span>
-                      @if (pr.metrics) {
-                        <span class="vm-preset-meta">
-                          <app-icon name="timer" [size]="11"></app-icon> {{ short(pr.metrics.latency) }}
-                          · {{ perMin(pr.metrics.cost) || short(pr.metrics.cost) }}
-                        </span>
-                      }
-                    </button>
-                    @if (pr.sub) { <button type="button" class="tip vm-tip-abs" [attr.data-tip]="pr.sub" [attr.aria-label]="'About ' + pr.label">i</button> }
-                  </div>
-                }
-                <div class="vm-preset-wrap">
-                  <button type="button" role="radio" [attr.aria-checked]="engine().preset === 'custom'" [class.on]="engine().preset === 'custom'" (click)="customise()">
-                    <span class="preset-head">
-                      <span class="preset-name">Custom</span>
-                    </span>
+                  <button type="button" role="radio" [attr.aria-checked]="engine().preset === pr.key" [class.on]="engine().preset === pr.key" (click)="pickPreset(pr.key)">
+                    <b>{{ pr.label }}</b>
+                    @if (pr.metrics) {
+                      <small class="mono">{{ short(pr.metrics.latency) }} · {{ perMin(pr.metrics.cost) || short(pr.metrics.cost) }}</small>
+                    }
                   </button>
-                  <button type="button" class="tip vm-tip-abs" data-tip="Pick STT, LLM, and TTS individually" aria-label="About Custom">i</button>
-                </div>
+                }
+                <button type="button" role="radio" [attr.aria-checked]="engine().preset === 'custom'" [class.on]="engine().preset === 'custom'" (click)="customise()">
+                  <b>Custom</b>
+                  <small>Pick per stage</small>
+                </button>
               </div>
-              @if (engine().preset === 'custom') {
-                <div class="set-grid" style="margin-top:12px">
-                  <label class="field"><span class="field-label">Listen (STT)</span>
-                    <select class="select" [ngModel]="engine().stt" (ngModelChange)="patchEngine({ stt: $event })">
-                      @for (m of modelList('stt'); track m.id) { <option [value]="m.id">{{ m.label }} · {{ m.vendor }}</option> }
-                    </select></label>
-                  <label class="field"><span class="field-label">Think (LLM)</span>
-                    <select class="select" [ngModel]="engine().llm" (ngModelChange)="patchEngine({ llm: $event })">
-                      @for (m of modelList('llm'); track m.id) { <option [value]="m.id">{{ m.label }} · {{ m.vendor }}</option> }
-                    </select></label>
-                  <label class="field"><span class="field-label">Speak (TTS)</span>
-                    <select class="select" [ngModel]="engine().tts" (ngModelChange)="patchEngine({ tts: $event }); fixVoice()">
-                      @for (m of modelList('tts'); track m.id) { <option [value]="m.id">{{ m.label }} · {{ m.vendor }}</option> }
-                    </select></label>
-                  <label class="field"><span class="field-label">Voice</span>
-                    <select class="select" [ngModel]="engine().voice" (ngModelChange)="patchEngine({ voice: $event })">
-                      <option value="">Model default</option>
-                      @for (v of engineVoices(); track v) { <option [value]="v">{{ v }}</option> }
-                    </select></label>
-                </div>
-              } @else {
-                <div class="set-grid" style="margin-top:12px">
-                  <label class="field"><span class="field-label">Voice</span>
-                    <select class="select" [ngModel]="engine().voice" (ngModelChange)="patchEngine({ voice: $event })">
-                      <option value="">Model default</option>
-                      @for (v of engineVoices(); track v) { <option [value]="v">{{ v }}</option> }
-                    </select></label>
-                  <div class="field"><span class="field-label">Stack</span><div class="hint" style="margin:4px 0 0">{{ engineLine() }}</div></div>
+
+              @if (stageSummary(); as sum) {
+                <div class="vm-pipeline" aria-label="Cascade stages">
+                  @for (st of sum.stages; track st.key; let first = $first) {
+                    @if (!first) { <span class="vm-pipe-arr" aria-hidden="true">→</span> }
+                    <button type="button" class="vm-stage-card" [class.on]="cascadeStage() === st.key" (click)="cascadeStage.set(st.key)">
+                      <div class="vm-stage-top">
+                        <span class="vm-stage-k"><i [style.background]="st.color"></i>{{ st.label }}</span>
+                        <span class="mono">{{ st.latencyMs }}ms · {{ fmtCost(st.costPerMin) }}</span>
+                      </div>
+                      <div class="vm-stage-name">{{ st.model }}</div>
+                    </button>
+                  }
                 </div>
               }
+
+              <div class="vm-table-wrap" style="margin-top:8px">
+                <table class="vm-table" role="radiogroup" [attr.aria-label]="cascadeStage().toUpperCase() + ' models'">
+                  <thead>
+                    <tr><th>{{ cascadeStage().toUpperCase() }} Model</th><th>Provider</th><th>Latency</th><th>Cost / min</th></tr>
+                  </thead>
+                  <tbody>
+                    @for (m of modelList(cascadeStage()); track m.id) {
+                      @let mt = modelMetric(cascadeStage(), m);
+                      <tr [class.on]="stageSelectedId(cascadeStage()) === m.id" tabindex="0" role="radio"
+                          [attr.aria-checked]="stageSelectedId(cascadeStage()) === m.id"
+                          (click)="selectStageModel(cascadeStage(), m.id)"
+                          (keydown.enter)="selectStageModel(cascadeStage(), m.id)">
+                        <td><b>{{ m.label }}</b></td>
+                        <td class="vm-muted">{{ m.vendor }}</td>
+                        <td>
+                          <div class="vm-tmetric">
+                            <span class="mono">{{ mt.latencyMs }}ms</span>
+                            <span class="vm-mbar"><i [style.width.%]="mt.latPct" [style.background]="cascadeStage() === 'stt' ? '#3b82f6' : cascadeStage() === 'llm' ? '#f59e0b' : '#10b981'"></i></span>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="vm-tmetric">
+                            <span class="mono">${{ mt.costPerMin.toFixed(3) }}</span>
+                            <span class="vm-mbar"><i [style.width.%]="mt.costPct" style="background:#10b981"></i></span>
+                          </div>
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
             </section>
           }
+
+          <section class="set-sec">
+            <div class="set-title">Voice <app-hint text="Select a speaker voice. Echo recommended picks work best on Indian telephony."></app-hint></div>
+            <div class="vm-voice-grid" role="radiogroup" aria-label="Voice selection">
+              <button type="button" role="radio" class="vm-voice-chip" [class.on]="!engine().voice" [attr.aria-checked]="!engine().voice" (click)="patchEngine({ voice: '' })">
+                <b>Default</b>
+                <small>Auto</small>
+              </button>
+              @for (v of engineVoices(); track v) {
+                @let vi = voiceInfo(v);
+                <button type="button" role="radio" class="vm-voice-chip" [class.on]="engine().voice === v" [attr.aria-checked]="engine().voice === v" (click)="patchEngine({ voice: v })">
+                  <span class="vm-vname">
+                    <b>{{ vi.name }}</b>
+                    <small>{{ vi.desc }}</small>
+                  </span>
+                  @if (vi.recommended) {
+                    <span class="vm-rec-badge" title="Echo recommended">★ Echo recommended</span>
+                  }
+                </button>
+              }
+            </div>
+            <div class="ep-conv-row">
+              <label class="field"><span class="field-label">Language <app-hint text="Primary call language; agent adapts if caller switches."></app-hint></span>
+                <select class="select" [ngModel]="engine().language || 'en-IN'" (ngModelChange)="patchEngine({ language: $event })">
+                  @for (l of LANGS; track l[0]) { <option [value]="l[0]">{{ l[1] }}</option> }
+                </select>
+              </label>
+              <label class="field"><span class="field-label">Creativity <span class="mono">{{ engine().temperature }}</span></span>
+                <input type="range" min="0" max="1" step="0.1" [ngModel]="engine().temperature" (ngModelChange)="patchEngine({ temperature: +$event })" aria-label="Creativity" />
+              </label>
+            </div>
+          </section>
 
           <app-engine-panel [catalog]="catalog()" [showModels]="false" [value]="engine()" (valueChange)="patchBehaviour($event)"></app-engine-panel>
         </div>
         <div class="modal-foot">
-          <span class="row-sub am-note">{{ modeLabel() }} · {{ engineLine() }}</span>
-          <button type="button" class="btn btn-ghost" (click)="resetEngine()" [disabled]="!override()">Reset to agent</button>
+          <span class="row-sub am-note">{{ override() ? 'Test override' : 'Agent default' }} · {{ modeLabel() }} · {{ engineLine() }}</span>
           <button type="button" class="btn btn-primary" (click)="engineOpen.set(false)">Done</button>
         </div>
       </div>

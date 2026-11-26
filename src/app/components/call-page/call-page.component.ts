@@ -1,5 +1,6 @@
-﻿import { ChangeDetectionStrategy, Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { NeedDirective } from '../shared-screens/preview';
+import { HintComponent } from '../hint/hint.component';
 import { ActivatedRoute, Router } from '@angular/router';
 import { copyText } from '../../utils/clipboard';
 
@@ -31,10 +32,68 @@ export interface CallDetail {
 }
 /** The contact memory brief the agent got before the call. */
 export interface CallMemory { on: boolean; calls: number; lines: string[]; variable: string; last?: { id: string; date: string; result: string; campaign: string }[] }
+/** One step (stt, llm, or tts) inside a cascaded conversation turn. */
+export interface CallDiagnosticStep {
+  stage: 'stt' | 'llm' | 'tts';
+  vendor: string;
+  model: string;
+  first_output_ms: number;
+  total_ms: number;
+  status: 'ok' | 'empty' | 'error' | 'cancelled';
+  error_kind: string | null;
+  audio_ms: number;
+  chars: number;
+  tool_calls: string[];
+}
+
+/** Per-turn cascaded timing and step breakdown inside CallDiagnostics. */
+export interface CallDiagnosticTurn {
+  n: number;
+  kind: 'caller' | 'system';
+  outcome: 'spoken' | 'silent' | 'empty_transcript' | 'error' | 'superseded';
+  text: string;
+  speech_ms: number;
+  vad_hangover_ms: number;
+  handoff_ms: number;
+  stt_ms: number;
+  llm_ms: number;
+  tts_first_chunk_ms: number;
+  wire_ms: number;
+  response_ms: number;
+  orchestrator_gap_ms?: number;
+  ttfa_ms: number | null;
+  total_ms: number;
+  interrupted: boolean;
+  listen_ms: number;
+  think_ms: number;
+  speak_ms: number;
+  steps?: CallDiagnosticStep[];
+}
+
 /** Diagnostics for one call, for the technical reader. */
 export interface CallDiagnostics {
-  summary: { p50_ms: number | null; p90_ms: number | null; turns: number; interruptions: number; slow_turns: number };
-  turns: { n: number; text: string; listen_ms: number; think_ms: number; speak_ms: number; total_ms: number; interrupted: boolean }[];
+  summary: {
+    p50_ms: number | null;
+    p90_ms: number | null;
+    ttfa_p50_ms?: number | null;
+    ttfa_p95_ms?: number | null;
+    greeting_ttfa_ms?: number | null;
+    response_p50_ms?: number | null;
+    turns: number;
+    empty_transcripts?: number;
+    superseded?: number;
+    errors?: number;
+    interruptions: number;
+    slow_turns: number;
+    talk_ratio?: number;
+    avg_tts_chars?: number;
+    packet_loss_pct?: number;
+    jitter_ms?: number;
+    cost_usd?: number;
+    cost_inr?: number;
+    stage_cost?: { stt: number; llm: number; tts: number; telephony: number };
+  };
+  turns: CallDiagnosticTurn[];
   tools: { name: string; at: string; args: Record<string, unknown>; status: number; ms: number; result: string }[];
   ivr: { at: string; detected: string; action: string; after_ms: number } | null;
   ended: { code: string; text: string }; guardrail: string; rerun: { at: string; by: string; result: string } | null;
@@ -91,7 +150,7 @@ const COLORS: Record<string, string> = {
 @Component({
   selector: 'app-call-page',
   standalone: true,
-  imports: [NeedDirective],
+  imports: [NeedDirective, HintComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="cp" [class.cp-busy]="loading()">
@@ -383,10 +442,84 @@ const COLORS: Record<string, string> = {
                         @if (dg.dnc) { <span>Do-not-call</span><b>{{ dg.dnc.reason }}</b> }</div>
                       @if (dg.ivr; as iv) { <p class="cp-note">Phone menu at {{ iv.at }}: {{ iv.detected }}. {{ iv.action }} after {{ (iv.after_ms / 1000).toFixed(1) }} s.</p> }
                       @if (dg.turns.length) {
-                        <div class="cp-lat"><span>Response time <b>p50 {{ dg.summary.p50_ms }} ms</b></span><span><b>p90 {{ dg.summary.p90_ms }} ms</b></span><span>{{ dg.summary.turns }} agent turns</span>
-                          <span [class.cp-warn]="dg.summary.interruptions">{{ dg.summary.interruptions }} interrupted</span><span [class.cp-warn]="dg.summary.slow_turns">{{ dg.summary.slow_turns }} slow (&gt; 1.2s)</span></div>
-                        <div class="cp-scroll"><table class="cp-tbl"><thead><tr><th>#</th><th>Agent said</th><th>Listen</th><th>Think</th><th>Speak</th><th>Total</th></tr></thead><tbody>
-                          @for (t of dg.turns; track t.n) { <tr [class.cp-slow]="t.total_ms > 1200"><td>{{ t.n }}</td><td class="cp-cut" [title]="t.text">{{ t.text }}@if (t.interrupted) { <small> · interrupted</small> }</td><td>{{ t.listen_ms }}</td><td>{{ t.think_ms }}</td><td>{{ t.speak_ms }}</td><td><b>{{ t.total_ms }}</b></td></tr> }
+                        <div class="cp-diag-strip">
+                          <div class="cp-diag-pill">
+                            <span>Answer TTFA <app-hint text="Time to first audio from caller speech end: vad_hangover_ms + handoff_ms + response_ms + wire_ms."></app-hint></span>
+                            <b>{{ dg.summary.ttfa_p50_ms ?? dg.summary.p50_ms ?? '—' }} ms</b>
+                            <small class="cp-muted">p95 {{ dg.summary.ttfa_p95_ms ?? dg.summary.p90_ms ?? '—' }} ms · greet {{ dg.summary.greeting_ttfa_ms ?? '—' }} ms</small>
+                          </div>
+                          <div class="cp-diag-pill">
+                            <span>Pipeline work <app-hint text="Model pipeline duration per turn (response_ms): stt_ms + llm_ms + tts_first_chunk_ms + orchestrator gap."></app-hint></span>
+                            <b>{{ dg.summary.response_p50_ms ?? '—' }} ms</b>
+                            <small class="cp-muted">p50 response_ms</small>
+                          </div>
+                          <div class="cp-diag-pill">
+                            <span>Turn health <app-hint text="Caller turns by outcome: interrupted, superseded, empty_transcript, or error. Click any turn below for stt/llm/tts steps."></app-hint></span>
+                            <b>{{ dg.summary.turns }} turns · {{ dg.summary.slow_turns }} slow</b>
+                            <small [class.cp-warn]="(dg.summary.errors || 0) > 0 || (dg.summary.empty_transcripts || 0) > 0">{{ dg.summary.interruptions }} intr · {{ dg.summary.superseded ?? 0 }} sup · {{ dg.summary.empty_transcripts ?? 0 }} empty · {{ dg.summary.errors ?? 0 }} err</small>
+                          </div>
+                          <div class="cp-diag-pill">
+                            <span>Speech &amp; Media <app-hint text="Agent-to-caller talk ratio, mean TTS characters per spoken turn, WebRTC/SIP packet loss and jitter."></app-hint></span>
+                            <b>{{ dg.summary.talk_ratio ?? '—' }}x talk</b>
+                            <small class="cp-muted">{{ dg.summary.avg_tts_chars ?? '—' }} ch · {{ dg.summary.packet_loss_pct ?? 0 }}% loss · {{ dg.summary.jitter_ms ?? 0 }}ms jit</small>
+                          </div>
+                          <div class="cp-diag-pill">
+                            <span>Call cost <app-hint text="Estimated per-call cost across STT, LLM, TTS, and telephony stages."></app-hint></span>
+                            <b>{{ dg.summary.cost_usd != null ? ('$' + dg.summary.cost_usd.toFixed(4)) : '—' }}</b>
+                            <small class="cp-muted">@if (dg.summary.stage_cost; as sc) { ₹{{ (dg.summary.cost_inr ?? 0).toFixed(2) }} · stt {{ sc.stt.toFixed(3) }}/llm {{ sc.llm.toFixed(3) }}/tts {{ sc.tts.toFixed(3) }} }</small>
+                          </div>
+                        </div>
+                        <div class="cp-scroll"><table class="cp-tbl"><thead><tr><th># / Kind</th><th>Outcome</th><th>Speech</th><th>Waterfall (VAD + HO + STT + LLM + TTS1 + Wire)</th><th>Resp</th><th>TTFA</th><th>Total</th></tr></thead><tbody>
+                          @for (t of dg.turns; track t.n) {
+                            <tr class="cp-turn-row" [class.cp-slow]="(t.ttfa_ms || 0) > 1400" [attr.aria-expanded]="expandedTurn() === t.n" (click)="toggleTurn(t.n)">
+                              <td>{{ expandedTurn() === t.n ? '▾' : '▸' }} <b>{{ t.n }}</b> <small class="cp-muted">{{ t.kind }}</small></td>
+                              <td>
+                                <span [class.cp-ok]="t.outcome === 'spoken'" [class.cp-warn]="t.outcome !== 'spoken'">{{ t.outcome }}</span>
+                                @if (t.interrupted) { <small class="cp-muted"> · intr</small> }
+                              </td>
+                              <td>{{ t.speech_ms ? (t.speech_ms + ' ms') : '—' }}</td>
+                              <td>
+                                <div class="cp-wf-bar" [title]="turnWaterfallTitle(t)">
+                                  <span [style.width.%]="turnPct(t, t.vad_hangover_ms)" style="background:#94a3b8"></span>
+                                  <span [style.width.%]="turnPct(t, t.handoff_ms)" style="background:#64748b"></span>
+                                  <span [style.width.%]="turnPct(t, t.stt_ms)" style="background:#0284c7"></span>
+                                  <span [style.width.%]="turnPct(t, t.llm_ms)" style="background:#7c3aed"></span>
+                                  <span [style.width.%]="turnPct(t, t.tts_first_chunk_ms)" style="background:#059669"></span>
+                                  <span [style.width.%]="turnPct(t, t.wire_ms)" style="background:#d97706"></span>
+                                </div>
+                                <small class="cp-muted">vad {{ t.vad_hangover_ms }} · ho {{ t.handoff_ms }} · stt {{ t.stt_ms }} · llm {{ t.llm_ms }} · tts1 {{ t.tts_first_chunk_ms }} · w {{ t.wire_ms }}</small>
+                              </td>
+                              <td>{{ t.response_ms }} ms</td>
+                              <td><b>{{ t.ttfa_ms != null ? (t.ttfa_ms + ' ms') : '—' }}</b></td>
+                              <td>{{ t.total_ms }} ms</td>
+                            </tr>
+                            @if (expandedTurn() === t.n) {
+                              <tr><td colspan="7" class="cp-step-box">
+                                <div class="cp-cut" style="margin-bottom:4px" [title]="t.text"><b>Agent said:</b> {{ t.text || '—' }}</div>
+                                <div class="cp-muted">vad_hangover_ms: <b>{{ t.vad_hangover_ms }}</b> · handoff_ms: <b>{{ t.handoff_ms }}</b> · orchestrator_gap_ms: <b>{{ t.orchestrator_gap_ms ?? 0 }}</b> · wire_ms: <b>{{ t.wire_ms }}</b></div>
+                                @if (t.steps?.length) {
+                                  <table class="cp-tbl" style="margin-top:6px">
+                                    <thead><tr><th>Stage</th><th>Vendor · Model</th><th>First output</th><th>Total</th><th>Status</th><th>Error kind</th><th>Audio</th><th>Chars</th><th>Tool calls</th></tr></thead>
+                                    <tbody>
+                                      @for (st of t.steps ?? []; track st.stage + st.model) {
+                                        <tr>
+                                          <td><b>{{ st.stage.toUpperCase() }}</b></td>
+                                          <td>{{ st.vendor }} · <code>{{ st.model }}</code></td>
+                                          <td>{{ st.first_output_ms }} ms</td>
+                                          <td>{{ st.total_ms }} ms</td>
+                                          <td><span [class.cp-ok]="st.status === 'ok'" [class.cp-warn]="st.status !== 'ok'">{{ st.status }}</span></td>
+                                          <td>{{ st.error_kind || '—' }}</td>
+                                          <td>{{ st.audio_ms ? (st.audio_ms + ' ms') : '—' }}</td>
+                                          <td>{{ st.chars }}</td>
+                                          <td>{{ st.tool_calls.length ? st.tool_calls.join(', ') : '—' }}</td>
+                                        </tr>
+                                      }
+                                    </tbody>
+                                  </table>
+                                }
+                              </td></tr>
+                            }
+                          }
                         </tbody></table></div>
                       }
                       @if (dg.tools.length) {
@@ -595,11 +728,23 @@ export class CallPageComponent implements OnDestroy {
   private copyTimer: ReturnType<typeof setTimeout> | null = null;
   protected readonly steps = signal<CallSteps | null>(null);
   protected readonly diagOpen = signal(false);
+  protected readonly expandedTurn = signal<number | null>(null);
   protected readonly memory = signal<CallMemory | null>(null);
   protected readonly diag = signal<CallDiagnostics | null>(null);
   protected toggleDiag(id: string): void {
-    this.diagOpen.set(!this.diagOpen()); if (!this.diagOpen() || this.diag()) return;
+    this.diagOpen.set(!this.diagOpen());
+    if (!this.diagOpen()) { this.expandedTurn.set(null); return; }
+    if (this.diag()) return;
     this.source().diagnostics?.(id).then((d) => this.diag.set(d)).catch(() => this.diagOpen.set(false));
+  }
+  protected toggleTurn(n: number): void { this.expandedTurn.set(this.expandedTurn() === n ? null : n); }
+  protected turnPct(t: CallDiagnosticTurn, partMs: number): number {
+    if (!partMs || partMs <= 0) return 0;
+    const denom = Math.max(1, t.vad_hangover_ms + t.handoff_ms + t.stt_ms + t.llm_ms + t.tts_first_chunk_ms + t.wire_ms + (t.orchestrator_gap_ms || 0));
+    return Math.round((partMs / denom) * 1000) / 10;
+  }
+  protected turnWaterfallTitle(t: CallDiagnosticTurn): string {
+    return `VAD ${t.vad_hangover_ms}ms · Handoff ${t.handoff_ms}ms · STT ${t.stt_ms}ms · LLM ${t.llm_ms}ms · TTS1 ${t.tts_first_chunk_ms}ms · Wire ${t.wire_ms}ms`;
   }
   protected args(a: Record<string, unknown>): string { return Object.entries(a).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', '); }
   protected readonly channel = signal<'whatsapp' | 'email'>('whatsapp');

@@ -52,9 +52,12 @@
         <div class="rw-stage">
           <div class="rw-canvas rw-fit" role="list" aria-label="Call flow" tabindex="0" (keydown)="nodeKeys($event)">
             <div class="rw-col rw-col-entry" role="listitem">
-              <button type="button" class="rw-pill-node rw-dial-pill" [class.on]="selectedNode() === 'dial' || activeModal() === 'dial'" (click)="openNodeModal('dial')" title="Outbound / inbound dial line & retries" aria-label="Dial in/out">
+              <button type="button" class="rw-pill-node rw-dial-pill" [class.on]="selectedNode() === 'dial' || activeModal() === 'dial'" (click)="openNodeModal('dial')" title="Calling flow, phone number & retry rules" aria-label="Dial in/out">
                 <span class="rw-pill-top"><app-icon name="phone" [size]="13"></app-icon> <span>Dial in/out</span></span>
-                <small class="rw-pill-sub">{{ dialCanvasLabel() }}</small>
+                <small class="rw-pill-sub">{{ settings().ozonetel_campaign || 'Pick a line' }}</small>
+                @if (flowInfo()?.did; as did) {
+                  <small class="rw-pill-sub mono">{{ did }}</small>
+                }
                 <span class="rw-pill-badge">{{ retrySummary() }}</span>
               </button>
             </div>
@@ -425,7 +428,7 @@
                       <b>Call-level goals ({{ callGoalsCount() }})</b>
                       <small>Conditional &amp; multi-condition output rules · Rollup: {{ rules().goal_config.call_rollup || 'all_positive' }}</small>
                     </div>
-                    <button type="button" class="btn btn-sm" (click)="activeModal.set(null); goalsOpen.set(true)">
+                    <button type="button" class="btn btn-sm" (click)="activeModal.set(null); goalsTab.set('call'); goalsOpen.set(true)">
                       <app-icon name="sliders" [size]="13"></app-icon> Configure deterministic goals
                     </button>
                   </div>
@@ -434,7 +437,7 @@
                       <b>Campaign-level goals ({{ campaignGoalsCount() }})</b>
                       <small>Cumulative demand fulfillment &amp; contributor MAX/MIN targets</small>
                     </div>
-                    <button type="button" class="btn btn-sm" (click)="activeModal.set(null); goalsOpen.set(true)">Edit targets</button>
+                    <button type="button" class="btn btn-sm" (click)="activeModal.set(null); goalsTab.set('campaign'); goalsOpen.set(true)">Edit targets</button>
                   </div>
                 </div>
               }
@@ -671,7 +674,7 @@
         </div>
         <div class="modal-body ad-modal-body">
           <div class="set-box" style="gap:10px">
-            <label class="field"><span class="field-label">Calling line</span>
+            <label class="field"><span class="field-label">Calling flow</span>
               <select class="select" [ngModel]="settings().ozonetel_campaign" (ngModelChange)="patchSettings({ozonetel_campaign: $event})">
                 <option value="">{{ oznCampaigns().length ? 'Pick one' : 'None on' }}</option>
                 @for (g of flowGroups(); track g.label) {
@@ -684,43 +687,53 @@
               </select></label>
             @if (flowInfo(); as flow) {
               <div class="ra-two" style="font-size:12.5px">
-                <div><span class="field-label">Caller DID</span> <b class="mono">{{ flow.did || '—' }}</b></div>
+                <div><span class="field-label">Phone number</span> <b class="mono">{{ flow.did || '—' }}</b></div>
                 <div><span class="field-label">Agents sharing line</span> <b>{{ flowUsedBy().count }}</b></div>
               </div>
             }
           </div>
 
           <div class="field">
-            <span class="field-label">Wait between tries</span>
-            <div class="seg" role="radiogroup" aria-label="Wait mode">
-              @for (m of waitModes; track m.key) {
-                <button type="button" role="radio" [attr.aria-checked]="retryMode() === m.key" [class.on]="retryMode() === m.key" (click)="patchRetry({ mode: m.key })">{{ m.label }}</button>
-              }
+            <span class="field-label">Retries</span>
+            <div class="seg" role="radiogroup" aria-label="Automatic retries" style="width:fit-content">
+              <button type="button" role="radio" [attr.aria-checked]="!retryEnabled()" [class.on]="!retryEnabled()" (click)="toggleRetries(false)">Off</button>
+              <button type="button" role="radio" [attr.aria-checked]="retryEnabled()" [class.on]="retryEnabled()" (click)="toggleRetries(true)">On</button>
             </div>
           </div>
-          <div class="ra-two">
-            <label class="field"><span class="field-label">Wait (min)</span>
-              <input class="input" type="number" min="1" [ngModel]="rules().retry.gap_minutes" (ngModelChange)="patchRetry({ gap_minutes: Math.max(1, +$event || 1) })" /></label>
-            <label class="field"><span class="field-label">Max retries</span>
-              <input class="input" type="number" min="0" max="5" [ngModel]="retryCount()" (ngModelChange)="setRetries(+$event)" /></label>
-          </div>
-          @if (retryError()) { <div class="note bad" role="alert">{{ retryError() }}</div> }
-          <div class="rt-box">
-            <div class="rt-box-head">
-              <b>Preview</b>
-              <span class="mono">{{ retryWaitsLine() }}</span>
+
+          @if (retryEnabled()) {
+            <div class="field">
+              <span class="field-label">Wait between tries</span>
+              <div class="rt-wait-grid" role="radiogroup" aria-label="Wait mode">
+                @for (m of waitModes; track m.key) {
+                  <button type="button" role="radio" class="rt-wait-card" [attr.aria-checked]="retryMode() === m.key" [class.on]="retryMode() === m.key" (click)="patchRetry({ mode: m.key })" [title]="m.hint">
+                    @if (m.key === 'static') {
+                      <svg class="rt-wait-svg" viewBox="0 0 32 20" aria-hidden="true"><line x1="3" y1="10" x2="29" y2="10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="7" cy="10" r="2" fill="currentColor"/><circle cx="16" cy="10" r="2" fill="currentColor"/><circle cx="25" cy="10" r="2" fill="currentColor"/></svg>
+                    } @else if (m.key === 'linear') {
+                      <svg class="rt-wait-svg" viewBox="0 0 32 20" aria-hidden="true"><line x1="3" y1="16" x2="29" y2="4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="6" cy="14.5" r="2" fill="currentColor"/><circle cx="16" cy="10" r="2" fill="currentColor"/><circle cx="26" cy="5.5" r="2" fill="currentColor"/></svg>
+                    } @else {
+                      <svg class="rt-wait-svg" viewBox="0 0 32 20" aria-hidden="true"><path d="M3 16 Q18 15 29 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="6" cy="15.5" r="2" fill="currentColor"/><circle cx="17" cy="12.5" r="2" fill="currentColor"/><circle cx="26.5" cy="5.5" r="2" fill="currentColor"/></svg>
+                    }
+                    <span>{{ m.label }}</span>
+                  </button>
+                }
+              </div>
             </div>
-            <div class="rt-preview" aria-label="Retry schedule preview">
-              @for (st of retryTimeline(); track st.step; let first = $first) {
-                @if (!first) { <span class="rt-arrow" aria-hidden="true">{{ st.gapLabel }} ▸</span> }
-                <div class="rt-node" [class.init]="first">
-                  <b>{{ st.label }}</b>
-                  <small>{{ st.totalLabel }}</small>
-                </div>
-              }
+            <div class="ra-two">
+              <label class="field"><span class="field-label">Wait (min)</span>
+                <input class="input" type="number" min="1" [ngModel]="rules().retry.gap_minutes" (ngModelChange)="patchRetry({ gap_minutes: Math.max(1, +$event || 1) })" /></label>
+              <label class="field"><span class="field-label">Max retries</span>
+                <input class="input" type="number" min="1" max="5" [ngModel]="retryCount()" (ngModelChange)="setRetries(+$event)" /></label>
             </div>
-          </div>
-          <app-status-picker [selected]="rules().retry.on" [tries]="retryCount() + 1" [gapMinutes]="rules().retry.gap_minutes" (selectedChange)="patchRetry({ on: $event })"></app-status-picker>
+            @if (retryError()) { <div class="note bad" role="alert">{{ retryError() }}</div> }
+            <div class="rt-one-line" aria-label="Retry schedule preview">
+              <span><b>Preview:</b> {{ retryOneLine() }}</span>
+              @if (retryTotal()) { <span class="mono">{{ fmtWait(retryTotal()) }} total</span> }
+            </div>
+            <app-status-picker [selected]="rules().retry.on" [tries]="retryCount() + 1" [gapMinutes]="rules().retry.gap_minutes" (selectedChange)="patchRetry({ on: $event })"></app-status-picker>
+          } @else {
+            <div class="rt-one-line"><span>Retries off · contact is dialled once</span></div>
+          }
         </div>
         <div class="modal-foot">
           <span class="mono row-sub">{{ retrySummary() }}</span>
@@ -1193,7 +1206,7 @@
     (close)="safetyModal.set(null)">
   </app-safety-privacy-modals>
   <app-goals-modal
-    [open]="goalsOpen()"
+    [open]="goalsOpen()" [initialTab]="goalsTab()"
     [goalConfig]="rules().goal_config"
     [outputs]="outputs()"
     [inputs]="inputs()"

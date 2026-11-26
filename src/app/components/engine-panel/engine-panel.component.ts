@@ -1,4 +1,4 @@
-﻿import { Component, EventEmitter, Input, Output, computed, signal } from '@angular/core';
+import { Component, EventEmitter, Input, Output, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IconComponent } from '../icon/icon.component';
 import { HintComponent } from '../hint/hint.component';
@@ -133,39 +133,26 @@ type Model = { id: string; label: string; vendor: string; voices?: string[] };
     }
 
     <section class="ep-sec">
-        <div class="ep-title">Model switching <app-hint text="If the main model errors, times out or answers slower than the limit, the call carries on with the backup model. The caller hears no gap beyond the limit."></app-hint></div>
-        <div class="ep-grid">
-          <label class="field"><span class="field-label">Backup model</span>
-            <select class="select" [ngModel]="v().fallback" (ngModelChange)="set({ fallback: $event })">
-              <option value="">No backup</option>
-              @for (g of grouped(v().mode === 's2s' ? 's2s' : 'llm'); track g.vendor) { <optgroup [label]="g.vendor">@for (m of g.models; track m.id) { @if (m.id !== (v().mode === 's2s' ? v().s2s : v().llm)) { <option [value]="m.id">{{ m.label }}</option> } }</optgroup> }
-            </select></label>
-          <label class="field"><span class="field-label">Switch when slower than (ms)</span>
-            <input class="input" type="number" min="500" max="10000" step="250" [ngModel]="v().fallback_after_ms" (ngModelChange)="set({ fallback_after_ms: +$event || 2500 })" [disabled]="!v().fallback" /></label>
-        </div>
-      </section>
-
-    <section class="ep-sec">
       <div class="ep-title">Conversation</div>
-      <div class="ep-grid">
-        <label class="field"><span class="field-label">Turn detection <app-hint [text]="turnNote()"></app-hint></span>
+      <div class="ep-conv">
+        <label class="field"><span class="field-label">Turn detector <app-hint [text]="turnNote()"></app-hint></span>
           <select class="select" [ngModel]="v().turn_detector || 'off'" (ngModelChange)="set({ turn_detector: $event })">@for (t of turnDetectors(); track t.id) { <option [value]="t.id">{{ t.label }}</option> }</select></label>
-        <label class="field"><span class="field-label">Speaks first <app-hint text="Agent: the agent greets as soon as the call connects. Caller: the agent waits for the first hello."></app-hint></span>
-          <div class="seg"><button type="button" [class.on]="t().first === 'agent'" (click)="setTurn({ first: 'agent' })">Agent</button><button type="button" [class.on]="t().first === 'caller'" (click)="setTurn({ first: 'caller' })">Caller</button></div></label>
-        <label class="field"><span class="field-label">Interruptions <app-hint text="How easily the caller can cut in. High stops the agent at the first word; Off lets the agent finish."></app-hint></span>
-          <div class="seg">@for (o of INTERRUPT; track o) { <button type="button" [class.on]="t().interruption === o" (click)="setTurn({ interruption: o })">{{ o[0].toUpperCase() + o.slice(1) }}</button> }</div></label>
-        <label class="field"><span class="field-label">Reply after silence <app-hint text="How long the caller must pause before the agent answers. Lower feels faster; too low cuts people off."></app-hint> <span class="mono ep-val">{{ t().endpoint_ms }} ms</span></span>
-          <input type="range" min="200" max="2000" step="50" [ngModel]="t().endpoint_ms" (ngModelChange)="setTurn({ endpoint_ms: +$event })" aria-label="Reply after silence" /></label>
-        <label class="field"><span class="field-label">Voicemail <app-hint text="What to do when an answering machine picks up. The call status becomes Voicemail either way."></app-hint></span>
-          <select class="select" [ngModel]="t().voicemail" (ngModelChange)="setTurn({ voicemail: $event })"><option value="hangup">Hang up</option><option value="message">Leave a short message</option><option value="ignore">Carry on</option></select></label>
-        <label class="field"><span class="field-label">End after silence (s) <app-hint text="Hang up when nobody speaks for this long."></app-hint></span>
+        <div class="field"><span class="field-label">Speaks first <app-hint text="Agent: greets first. Caller: waits for caller hello."></app-hint></span>
+          <div class="seg ep-seg-fit"><button type="button" [class.on]="t().first === 'agent'" (click)="setTurn({ first: 'agent' })">Agent</button><button type="button" [class.on]="t().first === 'caller'" (click)="setTurn({ first: 'caller' })">Caller</button></div></div>
+        <div class="field"><span class="field-label">Interruptions <app-hint text="How easily the caller cuts in. High stops immediately; Off finishes speaking."></app-hint></span>
+          <div class="seg ep-seg-fit">@for (o of INTERRUPT; track o) { <button type="button" [class.on]="t().interruption === o" (click)="setTurn({ interruption: o })">{{ o === 'medium' ? 'Med' : o[0].toUpperCase() + o.slice(1) }}</button> }</div></div>
+        <label class="field"><span class="field-label">Reply wait <app-hint text="Pause before the agent answers."></app-hint> <span class="mono ep-val">{{ t().endpoint_ms }} ms</span></span>
+          <input type="range" min="200" max="2000" step="50" [ngModel]="t().endpoint_ms" (ngModelChange)="setTurn({ endpoint_ms: +$event })" aria-label="Reply wait" /></label>
+        <label class="field"><span class="field-label">Voicemail <app-hint text="Action when an answering machine picks up."></app-hint></span>
+          <select class="select" [ngModel]="t().voicemail" (ngModelChange)="setTurn({ voicemail: $event })"><option value="hangup">Hang up</option><option value="message">Message</option><option value="ignore">Carry on</option></select></label>
+        <label class="field"><span class="field-label">Silence end (s) <app-hint text="Hang up when nobody speaks for this long."></app-hint></span>
           <input class="input" type="number" min="5" max="120" [ngModel]="t().silence_end_s" (ngModelChange)="setTurn({ silence_end_s: +$event || 20 })" /></label>
-        <label class="field"><span class="field-label">Longest call (min)</span>
+        <label class="field"><span class="field-label">Max call (min)</span>
           <input class="input" type="number" min="1" max="60" [ngModel]="t().max_minutes" (ngModelChange)="setTurn({ max_minutes: +$event || 10 })" /></label>
       </div>
       <div class="ep-toggles">
-        <label class="ep-tog"><span class="switch"><input type="checkbox" [checked]="t().backchannel" (change)="setTurn({ backchannel: $any($event.target).checked })" /><i></i></span> Small acknowledgements <app-hint text="The agent says short things like 'mm-hmm' or 'okay' while the caller talks, so it sounds engaged."></app-hint></label>
-        <label class="ep-tog"><span class="switch"><input type="checkbox" [checked]="t().noise" (change)="setTurn({ noise: $any($event.target).checked })" /><i></i></span> Background noise filter <app-hint text="Removes traffic, fans and crowd noise before the agent listens. Leave on for phone calls."></app-hint></label>
+        <label class="ep-tog"><span class="switch"><input type="checkbox" [checked]="t().backchannel" (change)="setTurn({ backchannel: $any($event.target).checked })" /><i></i></span> Acknowledgements <app-hint text="Short cues like 'mm-hmm' or 'okay' while the caller talks."></app-hint></label>
+        <label class="ep-tog"><span class="switch"><input type="checkbox" [checked]="t().noise" (change)="setTurn({ noise: $any($event.target).checked })" /><i></i></span> Noise filter <app-hint text="Removes background noise before listening. Keep on for phone calls."></app-hint></label>
       </div>
     </section>
   `,
@@ -189,7 +176,10 @@ type Model = { id: string; label: string; vendor: string; voices?: string[] };
     .ep-flow { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
     .ep-flow i { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; background: var(--raised); border: 1px solid var(--line); color: var(--ink-3); }
     .ep-flow em { width: 10px; height: 1px; background: var(--line-strong); }
-    .ep-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 12px; }
+    .ep-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 12px; }
+    .ep-conv { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 12px; align-items: end; }
+    .ep-seg-fit { width: fit-content; max-width: 100%; }
+    .ep-seg-fit button { padding: 0 9px; }
     .ep-steps { display: grid; gap: 8px; }
     .ep-step { display: grid; grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; grid-auto-rows: auto; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
     .ep-step-k { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-3); }

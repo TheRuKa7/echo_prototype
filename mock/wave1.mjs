@@ -175,15 +175,105 @@ export function rerunAnswers(rows = [], by = 'you') {
 }
 export const rerunOf = (id) => reran.get(id) || null;
 
-// ── Diagnostics for one call: dials, per-turn latency, tool calls, phone menu, why it ended ──
+const ENGINE_VENDOR = {
+  'saaras-v4': 'Sarvam', 'saarika-v2.5': 'Sarvam', 'soniox-stt-rt-v5': 'Soniox', 'nova-3': 'Deepgram', 'scribe-v2-realtime': 'ElevenLabs',
+  'gpt-6-luna': 'OpenAI', 'gemini-2.5-flash': 'Google', 'claude-sonnet-5': 'Anthropic', 'deepseek-v4.1-flash': 'DeepSeek', 'mercury-voice': 'Inception',
+  'bulbul-v3': 'Sarvam', 'bulbul-v2': 'Sarvam', 'sonic-3.6': 'Cartesia', 'eleven-v4': 'ElevenLabs', 'falcon-2': 'Murf',
+  'gemini-live-2.5-flash': 'Google', 'gemini-3.8-live': 'Google',
+};
+
+// ── Diagnostics for one call: dials, per-turn cascaded waterfall, per-step metrics, tool calls, phone menu, why it ended ──
 export function diagnosticsOf(d) {
   if (!d) return null;
   const h = hash(d.id); const hd = handlingOf(d.agent_key || d.agent); const answered = d.call_status === 'Answered';
-  const turns = (d.transcript || []).filter((t) => /agent|bot|assistant/i.test(t.who)).slice(0, 12).map((t, i) => {
-    const s = hash(d.id + i); const listen = 110 + (s % 170), think = 280 + ((s >>> 5) % 720), speak = 140 + ((s >>> 11) % 210);
-    return { n: i + 1, text: String(t.text || '').slice(0, 90), listen_ms: listen, think_ms: think, speak_ms: speak, total_ms: listen + think + speak, interrupted: (s >>> 3) % 9 === 0 };
+  const eng = d.engine || {};
+  const sttModel = eng.stt || 'saaras-v4';
+  const llmModel = eng.mode === 's2s' ? (eng.s2s || 'gemini-live-2.5-flash') : (eng.llm || 'gpt-6-luna');
+  const ttsModel = eng.tts || 'bulbul-v3';
+  const vOf = (m, fb) => ENGINE_VENDOR[m] || fb;
+
+  const rawTx = d.transcript || [];
+  const callerMsgs = rawTx.filter((t) => /caller|user|human/i.test(t.who));
+  const agentMsgs = rawTx.filter((t) => /agent|bot|assistant/i.test(t.who)).slice(0, 12);
+
+  const turns = agentMsgs.map((t, i) => {
+    const s = hash(d.id + i);
+    const kind = i === 0 ? 'system' : 'caller';
+    const userTxt = String(callerMsgs[Math.max(0, i - 1)]?.text || '');
+    const agentTxt = String(t.text || '');
+    const interrupted = i > 0 && (s >>> 3) % 9 === 0;
+    const isSuperseded = interrupted && (s >>> 7) % 3 === 0;
+    const isEmpty = kind === 'caller' && !isSuperseded && (s >>> 9) % 23 === 0;
+    const outcome = isEmpty ? 'empty_transcript' : isSuperseded ? 'superseded' : 'spoken';
+
+    const speech_ms = kind === 'system' ? 0 : (1400 + (s % 4800));
+    const vad_hangover_ms = kind === 'system' ? 0 : (260 + (s % 190));
+    const handoff_ms = kind === 'system' ? 0 : (8 + (s % 16));
+    const stt_ms = kind === 'system' ? 0 : (115 + (s % 110));
+    const llm_first = 180 + ((s >>> 5) % 240);
+    const llm_ms = isEmpty ? 0 : (llm_first + 80 + ((s >>> 8) % 340));
+    const tts_first_chunk_ms = isEmpty ? 0 : (125 + ((s >>> 11) % 140));
+    const wire_ms = isEmpty ? 0 : (12 + ((s >>> 13) % 16));
+    const gap_ms = isEmpty ? 0 : (6 + ((s >>> 14) % 24));
+    const response_ms = isEmpty ? stt_ms : (stt_ms + llm_ms + tts_first_chunk_ms + gap_ms);
+    const ttfa_ms = isEmpty ? null : (vad_hangover_ms + handoff_ms + response_ms + wire_ms);
+    const ttsAudioMs = isEmpty ? 0 : Math.max(1200, Math.round((agentTxt.length / 15) * 1000));
+    const total_ms = speech_ms + vad_hangover_ms + handoff_ms + response_ms + wire_ms + ttsAudioMs;
+
+    const toolList = answered && i === 1 ? ['lookup_po'] : answered && i === agentMsgs.length - 1 ? ['submit_call_outputs'] : [];
+    const steps = [];
+    if (kind === 'caller') {
+      steps.push({
+        stage: 'stt', vendor: vOf(sttModel, 'Sarvam'), model: sttModel,
+        first_output_ms: Math.max(45, stt_ms - 35), total_ms: stt_ms,
+        status: isEmpty ? 'empty' : 'ok', error_kind: isEmpty ? 'empty' : null,
+        audio_ms: speech_ms, chars: isEmpty ? 0 : userTxt.length || 38, tool_calls: [],
+      });
+    }
+    if (!isEmpty) {
+      steps.push({
+        stage: 'llm', vendor: vOf(llmModel, 'OpenAI'), model: llmModel,
+        first_output_ms: llm_first, total_ms: llm_ms,
+        status: isSuperseded ? 'cancelled' : 'ok', error_kind: null,
+        audio_ms: 0, chars: agentTxt.length, tool_calls: toolList,
+      });
+      steps.push({
+        stage: 'tts', vendor: vOf(ttsModel, 'Sarvam'), model: ttsModel,
+        first_output_ms: tts_first_chunk_ms, total_ms: tts_first_chunk_ms + Math.round(ttsAudioMs * 0.35),
+        status: interrupted ? 'cancelled' : 'ok', error_kind: null,
+        audio_ms: interrupted ? Math.round(ttsAudioMs * 0.45) : ttsAudioMs, chars: agentTxt.length, tool_calls: [],
+      });
+    }
+
+    return {
+      n: i + 1, kind, outcome, text: agentTxt.slice(0, 90),
+      speech_ms, vad_hangover_ms, handoff_ms, stt_ms, llm_ms, tts_first_chunk_ms, wire_ms, response_ms,
+      orchestrator_gap_ms: gap_ms, ttfa_ms, total_ms, interrupted,
+      listen_ms: stt_ms, think_ms: llm_ms, speak_ms: tts_first_chunk_ms,
+      steps,
+    };
   });
-  const tot = turns.map((t) => t.total_ms).sort((a, b) => a - b); const pct = (p) => (tot.length ? tot[Math.min(tot.length - 1, Math.floor((p / 100) * tot.length))] : null);
+
+  const callerSpoken = turns.filter((t) => t.kind === 'caller' && t.ttfa_ms != null).map((t) => t.ttfa_ms).sort((a, b) => a - b);
+  const respList = turns.filter((t) => t.kind === 'caller' && t.outcome === 'spoken').map((t) => t.response_ms).sort((a, b) => a - b);
+  const pct = (arr, p) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor((p / 100) * arr.length))] : null);
+  const sysFirst = turns.find((t) => t.kind === 'system');
+
+  const totSttMs = turns.reduce((s, t) => s + t.speech_ms, 0);
+  const totTtsAudioMs = turns.reduce((s, t) => s + (t.steps.find((st) => st.stage === 'tts')?.audio_ms || 0), 0);
+  const ttsCharsList = turns.map((t) => t.steps.find((st) => st.stage === 'tts')?.chars || 0).filter((n) => n > 0);
+  const avgTtsChars = ttsCharsList.length ? Math.round(ttsCharsList.reduce((a, b) => a + b, 0) / ttsCharsList.length) : 0;
+  const talkRatio = totSttMs > 0 ? Math.round((totTtsAudioMs / totSttMs) * 100) / 100 : 1.0;
+
+  const talkSec = Number(d.duration_seconds) || 0;
+  const talkMin = talkSec / 60;
+  const sttUsd = +(talkMin * 0.006).toFixed(4);
+  const llmUsd = +(talkMin * 0.011).toFixed(4);
+  const ttsUsd = +((ttsCharsList.reduce((a, b) => a + b, 0) / 1000) * 0.015).toFixed(4);
+  const telUsd = +(Math.ceil(talkSec / 60) * 0.008).toFixed(4);
+  const totalUsd = +(sttUsd + llmUsd + ttsUsd + telUsd).toFixed(4);
+  const totalInr = +(totalUsd * 85).toFixed(2);
+
   const po = (d.inputs || []).find((i) => /po_number|po_numbers/.test(i.key))?.value?.split(',')[0]?.trim();
   const tools = answered ? [
     { name: 'lookup_po', at: '0:04', args: { po_number: po || '—' }, status: 200, ms: 140 + (h % 220), result: po ? `PO ${po}: open, 2 lines` : 'no PO in the row' },
@@ -196,8 +286,29 @@ export function diagnosticsOf(d) {
   }[d.call_status] || ['in_progress', 'Not finished yet'];
   const g = hd.guardrail; const secs = Number(d.duration_seconds) || 0;
   const guard = !answered ? 'No answers: the call did not connect' : g.on && secs < g.min_seconds ? `Answers not saved: call under ${g.min_seconds} s (answer guardrail)` : 'Answers saved';
+
   return {
-    summary: { p50_ms: pct(50), p90_ms: pct(90), turns: turns.length, interruptions: turns.filter((t) => t.interrupted).length, slow_turns: turns.filter((t) => t.total_ms > 1200).length },
+    summary: {
+      p50_ms: pct(callerSpoken, 50),
+      p90_ms: pct(callerSpoken, 95),
+      ttfa_p50_ms: pct(callerSpoken, 50),
+      ttfa_p95_ms: pct(callerSpoken, 95),
+      greeting_ttfa_ms: sysFirst?.ttfa_ms ?? null,
+      response_p50_ms: pct(respList, 50),
+      turns: turns.length,
+      empty_transcripts: turns.filter((t) => t.outcome === 'empty_transcript').length,
+      superseded: turns.filter((t) => t.outcome === 'superseded').length,
+      errors: turns.filter((t) => t.outcome === 'error').length,
+      interruptions: turns.filter((t) => t.interrupted).length,
+      slow_turns: turns.filter((t) => (t.ttfa_ms || 0) > 1400).length,
+      talk_ratio: talkRatio,
+      avg_tts_chars: avgTtsChars,
+      packet_loss_pct: answered ? +((h % 5) * 0.08).toFixed(2) : 0,
+      jitter_ms: answered ? 11 + (h % 14) : 0,
+      cost_usd: totalUsd,
+      cost_inr: totalInr,
+      stage_cost: { stt: sttUsd, llm: llmUsd, tts: ttsUsd, telephony: telUsd },
+    },
     turns, tools, ivr, ended: { code: ended[0], text: ended[1] }, guardrail: guard, rerun: rerunOf(d.id),
     dials: (d.dials || []).map((x) => ({ n: x.n, at: x.at, ring_seconds: x.ring_seconds, talk_seconds: x.talk_seconds, result: x.result, provider: x.provider, sip: x.result && /fail|issue|error/i.test(x.result) ? [480, 503, 486][hash(d.id + x.n) % 3] : 200 })),
     dnc: onDnc(d.phone),

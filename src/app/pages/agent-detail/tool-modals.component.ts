@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, HostListener, computed, effect, input, output, signal } from '@angular/core';
+import { copyText } from '../../utils/clipboard';
 import { FormsModule } from '@angular/forms';
 import { IconComponent } from '../../components/icon/icon.component';
 import {
@@ -786,7 +787,7 @@ export class ToolModalsComponent {
   }
 
   async copyJson(text: string): Promise<void> {
-    try { await navigator.clipboard.writeText(text); } catch { /* noop */ }
+    if (!(await copyText(text))) return;
     this.copiedJson.set(true);
     setTimeout(() => this.copiedJson.set(false), 1200);
   }
