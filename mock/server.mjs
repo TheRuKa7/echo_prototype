@@ -105,6 +105,13 @@ for (const x of [...S.agents, ...S.campaigns, ...S.calls]) x.org_id ||= 'org_mog
 // Target backend fields: who changed an agent last and when it last reached Clarix.
 for (const a of agents) {
   agentDefaults(a);
+  a.description ||= /rfx/i.test(a.label)
+    ? 'Reminds suppliers to submit pending RFX quotations on time'
+    : /english/i.test(a.label)
+      ? 'Follows up in English with suppliers on open purchase orders and dispatch ETA'
+      : /pii|clarix|tracking/i.test(a.label)
+        ? 'Confirms supplier order acceptance, dispatch dates, and updates live sheet statuses'
+        : 'Follows up with suppliers on open purchase orders to confirm acceptance and dispatch ETA';
   a.updated_at ||= a.created_at;
   a.updated_by ||= S.operators[0];
   if (a.sync_status === 'synced') a.synced_at ||= a.updated_at;

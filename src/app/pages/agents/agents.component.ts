@@ -79,39 +79,47 @@ type SyncState = { label: string; cls: string; title: string };
         } @else {
           <div class="scroll-x ag-list">
             <div class="grid-head" [style.grid-template-columns]="cols">
-              <span>Agent</span><span>Models</span><span>Inputs</span><span>Outputs</span><span>Primary id</span>
-              <span></span>
+              <span>Agent</span><span>Data</span><span></span>
             </div>
             @for (a of shown(); track a.key) {
               <div class="grid-row clickable" tabindex="0" role="button" [style.grid-template-columns]="cols" (click)="open(a.key)" (keydown.enter)="open(a.key)" (keydown.space)="$event.preventDefault(); open(a.key)">
-                <span class="ag-c-main" style="min-width: 0">
-                  <div class="row-title" [title]="a.label">{{ a.label }}</div>
-                  <div class="row-sub mono">{{ a.key }}</div>
+                <span class="ag-c-main">
+                  <div class="ag-top">
+                    <span class="row-title ag-name" [title]="a.label">{{ a.label }}</span>
+                    @if (!a.ozonetel_campaign) {
+                      <span class="tag warn ag-tag">No line</span>
+                    } @else if (a.used_by > 0) {
+                      <span class="tag ok ag-tag">{{ a.used_by }} {{ a.used_by === 1 ? 'campaign' : 'campaigns' }}</span>
+                    }
+                  </div>
+                  <div class="ag-desc" [class.empty]="!a.description" [title]="a.description || ''">{{ a.description || 'No description added' }}</div>
                 </span>
-                <span class="chip-row ag-c-models">@for (m of (a.models || []); track m) { <span class="chip">{{ m }}</span> }</span>
-                <span class="ag-c-stat" data-l="Inputs: ">{{ a.input_count }}</span>
-                <span class="out-n ag-c-stat" data-l="Outputs: ">{{ a.output_count }}</span>
-                <span class="mono row-sub ag-c-id" data-l="ID: ">{{ a.primary_id_key || '—' }}</span>
-                <span class="row-menu ag-c-menu" (click)="$event.stopPropagation()">
-                  <button type="button" class="btn-icon" (click)="toggleMenu(a.key, $event)" [attr.aria-expanded]="menuFor() === a.key" aria-haspopup="menu" [attr.aria-label]="'Actions for ' + a.label" title="Actions">
-                    <app-icon name="moreVertical" [size]="15"></app-icon>
+                <span class="ag-c-data" [title]="a.input_count + ' inputs, ' + a.output_count + ' outputs'">{{ a.input_count }} in · {{ a.output_count }} out</span>
+                <span class="ag-c-actions" (click)="$event.stopPropagation()">
+                  <button type="button" class="btn btn-sm btn-ghost ag-test-btn" (click)="testCall(a.key)" title="Open in Call console">
+                    <app-icon name="phone" [size]="13"></app-icon> Test
                   </button>
-                  @if (menuFor() === a.key) {
-                    <div class="row-menu-list floating" role="menu" [style.top.px]="menuPos().top" [style.left.px]="menuPos().left">
-                      <button type="button" role="menuitem" (click)="open(a.key)"><app-icon name="fileText" [size]="13"></app-icon> Open</button>
-                      <button type="button" role="menuitem" (click)="testCall(a.key)"><app-icon name="phone" [size]="13"></app-icon> Test call</button>
-                      <button type="button" role="menuitem" (click)="startClone(a)"><app-icon name="copy" [size]="13"></app-icon> Clone</button>
-                      @if (a.synced_platform) {
-                        <button type="button" role="menuitem" (click)="syncNow(a)" [disabled]="syncing() === a.key"><app-icon name="refresh" [size]="13"></app-icon> Send to {{ platformLabel(a.synced_platform) }} now</button>
-                      }
-                      <hr />
-                      @if (archived()) {
-                        <button type="button" role="menuitem" (click)="restore(a)"><app-icon name="archive" [size]="13"></app-icon> Restore</button>
-                      } @else {
-                        <button type="button" role="menuitem" (click)="askDelete(a)"><app-icon name="archive" [size]="13"></app-icon> Archive</button>
-                      }
-                    </div>
-                  }
+                  <span class="row-menu ag-c-menu">
+                    <button type="button" class="btn-icon" (click)="toggleMenu(a.key, $event)" [attr.aria-expanded]="menuFor() === a.key" aria-haspopup="menu" [attr.aria-label]="'Actions for ' + a.label" title="Actions">
+                      <app-icon name="moreVertical" [size]="15"></app-icon>
+                    </button>
+                    @if (menuFor() === a.key) {
+                      <div class="row-menu-list floating" role="menu" [style.top.px]="menuPos().top" [style.left.px]="menuPos().left">
+                        <button type="button" role="menuitem" (click)="open(a.key)"><app-icon name="fileText" [size]="13"></app-icon> Open</button>
+                        <button type="button" role="menuitem" (click)="testCall(a.key)"><app-icon name="phone" [size]="13"></app-icon> Test call</button>
+                        <button type="button" role="menuitem" (click)="startClone(a)"><app-icon name="copy" [size]="13"></app-icon> Clone</button>
+                        @if (a.synced_platform) {
+                          <button type="button" role="menuitem" (click)="syncNow(a)" [disabled]="syncing() === a.key"><app-icon name="refresh" [size]="13"></app-icon> Send to {{ platformLabel(a.synced_platform) }} now</button>
+                        }
+                        <hr />
+                        @if (archived()) {
+                          <button type="button" role="menuitem" (click)="restore(a)"><app-icon name="archive" [size]="13"></app-icon> Restore</button>
+                        } @else {
+                          <button type="button" role="menuitem" (click)="askDelete(a)"><app-icon name="archive" [size]="13"></app-icon> Archive</button>
+                        }
+                      </div>
+                    }
+                  </span>
                 </span>
               </div>
             }
@@ -172,20 +180,29 @@ type SyncState = { label: string; cls: string; title: string };
     @if (toast()) { <div class="toast" role="status">{{ toast() }}</div> }
   `,
   styles: [`
+    .ag-list .grid-head, .ag-list .grid-row { align-items: center; gap: 12px; }
+    .ag-list .grid-row { padding: 10px 16px; }
+    .ag-c-main { display: grid; gap: 2px; min-width: 0; }
+    .ag-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .ag-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ag-tag { font-size: 11px; flex: none; }
+    .ag-desc { font-size: 12.5px; line-height: 1.35; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ag-desc.empty { color: var(--ds-text-disabled); font-style: italic; }
+    .ag-c-data { font-size: 12px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .ag-c-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
     @media (max-width: 760px) {
       .ag-list { overflow-x: visible; }
       .ag-list .grid-head { display: none !important; }
       .ag-list .grid-row {
         grid-template-columns: minmax(0, 1fr) auto !important;
-        gap: 6px 10px;
-        padding: 12px 14px;
+        gap: 4px 8px;
+        padding: 10px 14px;
         align-items: start;
       }
       .ag-c-main { grid-column: 1; }
-      .ag-c-menu { grid-column: 2; grid-row: 1; justify-self: end; }
-      .ag-c-models, .ag-c-stat, .ag-c-id { grid-column: 1 / -1; }
-      .ag-c-stat::before, .ag-c-id::before { content: attr(data-l); color: var(--ds-text-muted); font-weight: 500; }
-      .ag-c-stat { display: inline-block; margin-right: 12px; font-size: 12.5px; }
+      .ag-c-actions { grid-column: 2; grid-row: 1; }
+      .ag-c-data { grid-column: 1 / -1; font-size: 11.5px; }
+      .ag-test-btn { padding: 0 7px; font-size: 11.5px; min-height: 26px; }
     }
   `],
 })
@@ -194,7 +211,7 @@ export class AgentsComponent implements OnInit {
   private auth = inject(AuthService);
   private router = inject(Router);
 
-  cols = 'minmax(220px, 2fr) minmax(180px, 1.4fr) 80px 90px minmax(120px, 1fr) 44px';
+  cols = 'minmax(0, 1fr) 100px 110px';
 
   rows = signal<AgentRow[]>([]);
   orgName = computed(() => this.auth.currentMembership()?.org_name || 'this workspace');
