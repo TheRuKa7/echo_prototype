@@ -335,13 +335,14 @@ export class PreviewBlockedComponent {
     .cl-fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--s-line); background: var(--s-soft); }
     .cl-fi { min-height: 28px !important; padding: 3px 7px !important; font-size: 11.5px !important; border: 1px solid var(--s-line); border-radius: 6px; background: var(--s-bg); color: var(--s-text); box-sizing: border-box; width: auto; }
     .cl-num { width: 76px; text-align: right; }
-    .cl-t { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: auto; }
-    .cl-t th { padding: 6px 6px; font-size: 10.5px; letter-spacing: .04em; background: var(--s-soft); white-space: nowrap; }
-    .cl-t td { padding: 5px 6px; height: 32px; vertical-align: middle; white-space: nowrap; }
-    .cl-t .cut { max-width: 155px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .cl-t .cut-sm { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cl-t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .cl-t th { padding: 7px 10px; font-size: 11px; letter-spacing: .04em; background: var(--s-soft); white-space: nowrap; }
+    .cl-t td { padding: 8px 10px; vertical-align: middle; white-space: nowrap; }
+    .cl-t .cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cl-t .cut-sm { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cl-t .s-chip { min-height: 20px; padding: 1px 7px; font-size: 11px; }
-    .cl-cov { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--s-line); border-radius: 999px; font-size: 11px; background: var(--s-soft); font-variant-numeric: tabular-nums; }
+    .cl-cnt { display: inline !important; margin-top: 0 !important; color: var(--s-muted); font-size: 11.5px; font-weight: 400; }
+    .cl-mob-sub { display: none; font-size: 11.5px; color: var(--s-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cl-act { min-height: 24px !important; padding: 2px 8px !important; font-size: 11px !important; border-radius: 6px !important; }
     .cl-fbtn { min-height: 28px; padding: 0 10px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; }
     .cl-fbtn.on { border-color: var(--s-text); background: var(--s-soft); }
@@ -349,7 +350,17 @@ export class PreviewBlockedComponent {
     .cl-psize { min-height: 26px !important; min-width: 96px; padding: 2px 6px !important; font-size: 11.5px !important; width: auto !important; }
     @media (max-width: 720px) {
       .cl-bar .s-search { width: 100%; }
-      .cl-t .cut, .cl-t .cut-sm { max-width: none; white-space: normal; }
+      .cl-t thead { display: none; }
+      .cl-t, .cl-t tbody { display: block; width: 100%; }
+      .cl-t tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; border-top: 1px solid var(--s-line); align-items: center; }
+      .cl-t tbody tr:first-child { border-top: 0; }
+      .cl-t td { display: block; border: 0; padding: 0; height: auto; min-width: 0; }
+      .cl-t td.cl-c-name { grid-column: 1; grid-row: 1; max-width: none; font-size: 13px; }
+      .cl-t td.cl-c-stat { grid-column: 2; grid-row: 1; justify-self: end; }
+      .cl-t td.cl-c-ag { grid-column: 1; grid-row: 2; max-width: none; }
+      .cl-t td.cl-c-acts { grid-column: 2; grid-row: 2; justify-self: end; }
+      .cl-t td.cl-hide-m, .cl-ag-d { display: none; }
+      .cl-mob-sub { display: block; }
       .s-pager { flex-wrap: wrap; }
     }
   `],
@@ -392,36 +403,28 @@ export class PreviewBlockedComponent {
           </div>
         }
         <div class="s-scroll">
-          <table class="s-stack cl-t">
+          <table class="cl-t">
             <thead>
               <tr>
-                <th>Campaign</th><th>Agent</th><th>Uploader</th><th>Started</th><th>Status</th>
-                <th class="num" title="Uploaded">Upl.</th><th class="num" title="Planned">Plan.</th><th class="num" title="Picked up">Pick.</th><th class="num" title="Answered">Ans.</th>
-                <th class="num" title="Success">Succ.</th><th class="num" title="Success rate">Rate</th><th class="num" title="Average call length">Avg</th><th class="num" title="Full campaign duration">Dur.</th><th title="Answer coverage">Cov.</th><th></th>
+                <th>Campaign</th><th>Agent</th><th>Status</th>
+                <th class="num" title="Answered / Planned">Progress</th>
+                <th class="num" title="Success rate (count)">Success</th>
+                <th>Started</th><th></th>
               </tr>
             </thead>
             <tbody>
               @for (c of filteredRows(); track c.campaign_id) {
                 <tr class="click" (click)="source().open(c)" tabindex="0" (keydown.enter)="source().open(c)" (keydown.space)="$event.preventDefault(); source().open(c)">
-                  <td class="cut" data-l="Campaign" [title]="c.campaign"><b>{{ c.campaign }}</b></td>
-                  <td class="cut-sm" data-l="Agent" [title]="c.agent">{{ c.agent }}</td>
-                  <td class="cut-sm" data-l="Uploaded by" [title]="c.uploaded_by || '—'">{{ c.uploaded_by || '—' }}</td>
-                  <td data-l="Started">{{ when(c.started_at || c.created_at) }}</td>
-                  <td data-l="Status"><span class="s-chip" [style.--c]="color(c.status)"><i></i>{{ c.status }}</span></td>
-                  <td class="num" data-l="Uploaded">{{ c.uploaded }}</td>
-                  <td class="num" data-l="Planned">{{ c.planned }}</td>
-                  <td class="num" data-l="Picked up">{{ c.picked_up }}</td>
-                  <td class="num" data-l="Answered">{{ c.answered }}</td>
-                  <td class="num" data-l="Success">{{ c.success }}</td>
-                  <td class="num" data-l="Success rate"><b>{{ pct(c.success_rate) }}</b></td>
-                  <td class="num" data-l="Avg call length">{{ fmtLen(c.avg_talk_seconds) }}</td>
-                  <td class="num" data-l="Campaign duration">{{ fmtDur(c.duration_seconds) }}</td>
-                  <td data-l="Coverage" [title]="covTip(c)">
-                    @if (c.stats?.length) {
-                      <span class="cl-cov">{{ c.stats![0].covered }}/{{ c.stats![0].total }}@if (c.stats!.length > 1) { <small>+{{ c.stats!.length - 1 }}</small> }</span>
-                    } @else { <span class="s-muted">—</span> }
+                  <td class="cut cl-c-name" [title]="c.campaign"><b>{{ c.campaign }}</b></td>
+                  <td class="cut-sm cl-c-ag" [title]="c.agent">
+                    <span class="cl-ag-d">{{ c.agent }}</span>
+                    <span class="cl-mob-sub">{{ c.agent }} · {{ c.answered }}/{{ c.planned }} · {{ pct(c.success_rate) }}</span>
                   </td>
-                  <td><div class="s-actions">
+                  <td class="cl-c-stat"><span class="s-chip" [style.--c]="color(c.status)"><i></i>{{ c.status }}</span></td>
+                  <td class="num cl-hide-m" [title]="'Uploaded ' + c.uploaded + ' · Planned ' + c.planned + ' · Picked up ' + c.picked_up + ' · Answered ' + c.answered">{{ c.answered }}/{{ c.planned }}</td>
+                  <td class="num cl-hide-m"><b>{{ pct(c.success_rate) }}</b> <small class="cl-cnt">({{ c.success }})</small></td>
+                  <td class="cl-hide-m">{{ when(c.started_at || c.created_at) }}</td>
+                  <td class="cl-c-acts"><div class="s-actions">
                     <button need="campaigns:export" type="button" class="s-btn cl-act" (click)="$event.stopPropagation(); results(c)" title="Download results (.xlsx)" [attr.aria-label]="'Download results for ' + c.campaign + ' (.xlsx)'">.xlsx</button>
                     @if (c.status === 'Running') { <button need="campaigns:edit" type="button" class="s-btn s-danger cl-act" (click)="$event.stopPropagation(); stop(c)">Stop</button> }
                   </div></td>
@@ -854,58 +857,75 @@ const AN_TABS = [
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [CSS + `
     :host .s { align-content: start; grid-auto-rows: max-content; }
-    .an-tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--s-line); }
-    .an-tab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--s-muted); font: inherit; font-size: 13px; padding: 9px 14px 8px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; margin-bottom: -1px; }
-    .an-tab b { font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; background: var(--s-soft); color: var(--s-muted); border-radius: 999px; padding: 1px 8px; }
+    .an-tabs { display: flex; flex-wrap: nowrap; gap: 0; border-bottom: 1px solid var(--s-line); overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+    .an-tabs::-webkit-scrollbar { display: none; }
+    .an-tab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--s-muted); font: inherit; font-size: 12.5px; padding: 8px 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; margin-bottom: -1px; white-space: nowrap; flex: none; }
+    .an-tab b { font-variant-numeric: tabular-nums; font-size: 11px; font-weight: 600; background: var(--s-soft); color: var(--s-muted); border-radius: 999px; padding: 1px 7px; }
     .an-tab:hover { color: var(--s-text); } .an-tab.on { color: var(--s-text); border-bottom-color: var(--ds-accent-fg, var(--s-accent)); font-weight: 600; } .an-tab.on b { background: color-mix(in srgb, var(--s-accent) 14%, var(--s-bg)); color: var(--ds-accent-fg, var(--s-accent)); }
-    .an-tab.apart { margin-left: 18px; position: relative; } .an-tab.apart::before { content: ''; position: absolute; left: -10px; top: 9px; bottom: 9px; border-left: 1px solid var(--s-line); }
+    .an-tab.apart { margin-left: 14px; position: relative; } .an-tab.apart::before { content: ''; position: absolute; left: -8px; top: 8px; bottom: 8px; border-left: 1px solid var(--s-line); }
     .an-tab.apart + .an-tab.apart { margin-left: 0; } .an-tab.apart + .an-tab.apart::before { display: none; }
-    .an-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; overflow: visible; min-height: max-content; background: none; padding: 0; border: 0; }
-    .an-clear { border: 0; background: none; color: var(--ds-accent-fg, var(--s-accent)); font: inherit; font-size: 13px; cursor: pointer; padding: 4px 6px; }
-    .an-bar select, .an-bar input { min-width: 0; }
-    .an-bar input[type=search] { flex: 0 1 240px; }
+    .an-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow: visible; min-height: max-content; background: none; padding: 0; border: 0; }
+    .an-clear { border: 0; background: none; color: var(--ds-accent-fg, var(--s-accent)); font: inherit; font-size: 12.5px; cursor: pointer; padding: 4px 6px; }
+    .an-bar select, .an-bar input { min-width: 0; min-height: 30px; font-size: 12px; }
+    .an-bar input[type=search] { flex: 0 1 230px; }
     .an-list { display: grid; overflow-x: auto; }
-    .an-h, .an-r { display: grid; grid-template-columns: 22px minmax(120px, .9fr) minmax(170px, 1.2fr) minmax(190px, 1.7fr) 92px 52px 252px; gap: 10px; align-items: center; padding: 10px 12px; min-width: 990px; }
-    .an-list.agent .an-h, .an-list.agent .an-r { grid-template-columns: minmax(150px, 1fr) minmax(190px, 1.2fr) minmax(240px, 1.9fr) minmax(110px, .7fr) 150px 120px; min-width: 1040px; }
-    .an-list.done .an-h, .an-list.done .an-r { grid-template-columns: minmax(150px, 1fr) minmax(210px, 1.4fr) minmax(240px, 1.6fr) 112px minmax(140px, .8fr) 92px; min-width: 1040px; }
-    .an-h { font-size: 12px; color: var(--s-muted); border-bottom: 1px solid var(--s-line); padding-top: 8px; padding-bottom: 8px; align-items: center; font-weight: 600; }
-    .an-r { border-bottom: 1px solid var(--s-line); font-size: 13px; cursor: pointer; }
+    .an-h, .an-r { display: grid; grid-template-columns: 20px minmax(135px, .85fr) minmax(240px, 2.2fr) minmax(96px, .55fr) auto; gap: 10px; align-items: center; padding: 8px 12px; }
+    .an-list.agent .an-h, .an-list.agent .an-r { grid-template-columns: minmax(135px, .9fr) minmax(230px, 2.2fr) minmax(90px, .55fr) 115px 96px; }
+    .an-list.done .an-h, .an-list.done .an-r { grid-template-columns: minmax(135px, .9fr) minmax(230px, 2.2fr) 90px minmax(105px, .65fr) 82px; }
+    .an-h { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--s-muted); border-bottom: 1px solid var(--s-line); padding-top: 7px; padding-bottom: 7px; font-weight: 600; }
+    .an-r { border-bottom: 1px solid var(--s-line); font-size: 12.5px; cursor: pointer; min-width: 0; }
+    .an-r > * { min-width: 0; }
     .an-r:hover { background: var(--s-soft); } .an-r.picked { background: color-mix(in srgb, var(--s-accent) 7%, var(--s-bg)); }
     .an-r:focus-visible { outline: 2px solid var(--ds-focus, var(--ds-accent-fg, var(--s-accent))); outline-offset: -2px; }
-    .an-who b { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .an-who span { color: var(--s-muted); font-size: 12px; display: block; }
-    .an-who button { border: 0; background: none; padding: 2px 0; font: inherit; color: var(--ds-accent-fg, var(--s-accent)); font-size: 12px; cursor: pointer; } .an-who button:hover { text-decoration: underline; }
-    .an-what b { display: block; font-weight: 600; line-height: 1.35; } .an-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-    .an-tag { font-size: 12px; border-radius: 999px; padding: 1px 8px; background: var(--s-soft); color: var(--s-muted); white-space: nowrap; }
+    .an-who b { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .an-who span { color: var(--s-muted); font-size: 11.5px; display: block; }
+    .an-who button { border: 0; background: none; padding: 0; font: inherit; color: var(--ds-accent-fg, var(--s-accent)); font-size: 12.5px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; } .an-who button:hover { text-decoration: underline; }
+    .an-what { display: grid; gap: 2px; min-width: 0; }
+    .an-what-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .an-what-top b { font-weight: 600; font-size: 13px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .an-tag { font-size: 11px; border-radius: 999px; padding: 1px 7px; background: var(--s-soft); color: var(--s-muted); white-space: nowrap; flex: none; }
     .an-tag.follow_up { background: var(--ds-warning-bg, #fef3c7); color: var(--ds-warning-fg, #92400e); } .an-tag.manual { background: var(--ds-info-bg, #dbeafe); color: var(--ds-info-fg, #1e40af); }
     .an-tag.fix_data { background: var(--ds-danger-bg, #fee2e2); color: var(--ds-danger-fg, #991b1b); } .an-tag.agent { background: var(--ds-accent-soft, var(--s-soft)); color: var(--ds-accent-fg, var(--s-accent)); }
-    .an-sum { line-height: 1.45; color: var(--s-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .an-sum span { display: block; color: var(--s-muted); font-size: 12px; margin-top: 3px; }
-    .an-up { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .an-up span { display: block; color: var(--s-muted); font-size: 12px; }
-    .an-age { font-size: 12px; color: var(--s-muted); } .an-age.late { color: var(--ds-danger-fg, #b91c1c); font-weight: 600; }
-    .an-ic { display: flex; gap: 6px; justify-content: flex-end; }
-    .an-b { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--s-line); background: var(--s-bg); color: var(--s-text); border-radius: 8px; padding: 5px 8px; min-height: 30px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-    .an-b svg { width: 14px; height: 14px; flex: none; }
+    .an-sum { line-height: 1.35; font-size: 12px; color: var(--s-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .an-meta { display: grid; gap: 1px; font-size: 11.5px; color: var(--s-muted); min-width: 0; }
+    .an-up { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--s-text); font-weight: 500; }
+    .an-age { font-size: 11.5px; color: var(--s-muted); white-space: nowrap; } .an-age.late { color: var(--ds-danger-fg, #b91c1c); font-weight: 600; }
+    .an-ic { display: flex; gap: 4px; justify-content: flex-end; flex-wrap: nowrap; }
+    .an-b { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--s-line); background: var(--s-bg); color: var(--s-text); border-radius: 7px; padding: 3px 8px; min-height: 28px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .an-b svg { width: 13px; height: 13px; flex: none; }
     .an-b.ok { color: var(--s-good); border-color: color-mix(in srgb, var(--s-good) 45%, var(--s-line)); } .an-b.ok:hover { background: color-mix(in srgb, var(--s-good) 10%, var(--s-bg)); }
     .an-b.no { color: var(--ds-danger-fg, #b91c1c); border-color: var(--ds-danger-border, #fecaca); } .an-b.no:hover { background: var(--ds-danger-bg, #fef2f2); }
     .an-b:hover { border-color: var(--s-text); }
-    .an-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; } .an-state i { width: 8px; height: 8px; border-radius: 50%; background: var(--ds-accent-fg, var(--s-accent)); }
-    .an-dots { display: inline-flex; gap: 3px; align-items: center; } .an-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--s-line); } .an-dots i.on { background: var(--ds-accent-fg, var(--s-accent)); }
-    .an-dots span { margin-left: 6px; font-size: 12px; color: var(--s-muted); }
-    .an-lock { display: flex; gap: 8px; align-items: center; padding: 10px 14px; font-size: 13px; color: var(--s-muted); border-bottom: 1px solid var(--s-line); background: var(--s-soft); min-width: 1040px; box-sizing: border-box; }
-    .an-out { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; border-radius: 999px; padding: 2px 10px; }
+    .an-state { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 12.5px; flex: none; } .an-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--ds-accent-fg, var(--s-accent)); }
+    .an-dots { display: inline-flex; gap: 3px; align-items: center; } .an-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--s-line); } .an-dots i.on { background: var(--ds-accent-fg, var(--s-accent)); }
+    .an-dots span { margin-left: 5px; font-size: 11.5px; color: var(--s-muted); }
+    .an-lock { display: flex; gap: 8px; align-items: center; padding: 8px 12px; font-size: 12.5px; color: var(--s-muted); border-bottom: 1px solid var(--s-line); background: var(--s-soft); min-width: 0; box-sizing: border-box; }
+    .an-out { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 11.5px; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
     .an-out.done { color: var(--s-good); background: var(--ds-success-bg, #f0fdf4); } .an-out.dismissed { color: var(--ds-danger-fg, #b91c1c); background: var(--ds-danger-bg, #fef2f2); }
-    .an-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border: 1px solid var(--s-accent); background: color-mix(in srgb, var(--s-accent) 6%, var(--s-bg)); border-radius: 10px; font-size: 13px; position: sticky; top: 8px; z-index: 5; }
-    .an-ok { color: var(--s-good); font-size: 13px; }
-    .an-check { width: 18px; height: 18px; accent-color: var(--s-accent); cursor: pointer; margin: 0; }
-    @media (max-width: 860px) {
-      .an-tab { padding: 8px 10px; min-height: 36px; } .an-tab.apart { margin-left: 0; } .an-tab.apart::before { display: none; }
-      .an-h { display: none; } .an-lock { min-width: 0; }
+    .an-bulk { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 7px 10px; border: 1px solid var(--s-accent); background: color-mix(in srgb, var(--s-accent) 6%, var(--s-bg)); border-radius: 9px; font-size: 12.5px; position: sticky; top: 8px; z-index: 5; }
+    .an-ok { color: var(--s-good); font-size: 12.5px; }
+    .an-check { width: 16px; height: 16px; accent-color: var(--s-accent); cursor: pointer; margin: 0; }
+    @media (max-width: 760px) {
+      .an-tab { padding: 8px 10px; } .an-tab.apart { margin-left: 0; } .an-tab.apart::before { display: none; }
+      .an-h { display: none; }
       .an-bar input[type=search], .an-bar select { flex: 1 1 100%; width: 100%; }
-      .an-r, .an-list.agent .an-r, .an-list.done .an-r { grid-template-columns: 28px minmax(0, 1fr); min-width: 0; row-gap: 6px; }
-      .an-list.agent .an-r, .an-list.done .an-r { grid-template-columns: minmax(0, 1fr); }
-      .an-r > :not(.an-check) { grid-column: 2 / -1; } .an-list.agent .an-r > *, .an-list.done .an-r > * { grid-column: 1 / -1; }
-      .an-up[data-l]::before, .an-age[data-l]::before { content: attr(data-l) ': '; color: var(--s-muted); }
-      .an-ic { justify-content: flex-start; flex-wrap: wrap; }
-      .an-b { min-height: 36px; }
+      .an-r { grid-template-columns: 20px minmax(0, 1fr) auto; padding: 10px 12px; gap: 4px 8px; align-items: center; }
+      .an-check { grid-column: 1; grid-row: 1; }
+      .an-who { grid-column: 2 / -1; grid-row: 1; display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+      .an-who span { font-size: 11.5px; white-space: nowrap; }
+      .an-what { grid-column: 2 / -1; grid-row: 2; }
+      .an-what-top { flex-wrap: wrap; }
+      .an-meta { grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .an-meta .an-age::before { content: '·'; margin-right: 6px; color: var(--s-muted); }
+      .an-ic { grid-column: 3; grid-row: 3; justify-content: flex-end; flex-wrap: wrap; }
+      .an-list.agent .an-r, .an-list.done .an-r { grid-template-columns: minmax(0, 1fr) auto; }
+      .an-list.agent .an-who, .an-list.done .an-who { grid-column: 1 / -1; grid-row: 1; }
+      .an-list.agent .an-what, .an-list.done .an-what { grid-column: 1 / -1; grid-row: 2; }
+      .an-list.agent .an-up { grid-column: 1; grid-row: 3; font-size: 11.5px; color: var(--s-muted); font-weight: 400; }
+      .an-list.agent .an-age { grid-column: 1; grid-row: 4; }
+      .an-list.agent .an-dots { grid-column: 2; grid-row: 3 / span 2; justify-self: end; }
+      .an-list.done .an-out { grid-column: 1; grid-row: 3; }
+      .an-list.done .an-age { grid-column: 1; grid-row: 4; }
+      .an-list.done .an-ic { grid-column: 2; grid-row: 3 / span 2; }
     }
   `],
   template: `
@@ -937,46 +957,54 @@ const AN_TABS = [
 
       <div class="s-card an-list" [class.agent]="cur().lane === 'agent'" [class.done]="cur().lane === 'done'">
         @if (cur().lane === 'you') {
-          <div class="an-h"><input type="checkbox" class="an-check" [checked]="allPicked()" (change)="pickAll($any($event.target).checked)" aria-label="Select every row on this page"><span>Supplier</span><span>What to do</span><span>Call summary</span><span>Uploaded by</span><span>Waiting</span><span></span></div>
+          <div class="an-h"><input type="checkbox" class="an-check" [checked]="allPicked()" (change)="pickAll($any($event.target).checked)" aria-label="Select every row on this page"><span>Supplier</span><span>Action &amp; context</span><span>Owner</span><span></span></div>
           @for (r of pageRows(); track r.id) {
             <div class="an-r" [tabindex]="canOpenActionCall(r) ? 0 : -1" [class.picked]="sel().includes(r.id)" [style.cursor]="canOpenActionCall(r) ? 'pointer' : 'default'" (click)="canOpenActionCall(r) && source().openCall(r)" (keydown.enter)="canOpenActionCall(r) && source().openCall(r)" (keydown.space)="$event.preventDefault(); canOpenActionCall(r) && source().openCall(r)" [title]="canOpenActionCall(r) ? 'Open call summary with ' + r.caller : 'No answered conversation to open'">
               <input type="checkbox" class="an-check" [checked]="sel().includes(r.id)" (click)="$event.stopPropagation()" (change)="pick(r.id, $any($event.target).checked)" [attr.aria-label]="'Select ' + r.caller">
               <div class="an-who">@if (source().openSupplier && r.phone) { <button type="button" (click)="$event.stopPropagation(); source().openSupplier!(r.phone)" title="View supplier 360"><b>{{ r.caller }}</b></button> } @else { <b>{{ r.caller }}</b> }<span>{{ r.phone }}</span></div>
-              <div class="an-what"><b>{{ r.title }}</b><div class="an-tags"><span [class]="'an-tag ' + r.group" [title]="groupLabel(r.group)">{{ r.kind_label || groupLabel(r.group) }}</span></div></div>
-              <div class="an-sum" [title]="r.summary || r.detail">{{ r.summary || r.detail }}</div>
-              <div class="an-up" data-l="Owner" [title]="r.owner">{{ r.owner === me() ? 'Me' : short(r.owner) }}</div>
-              <span class="an-age" data-l="Waiting" [class.late]="late(r)">{{ age(r.since) }}</span>
+              <div class="an-what">
+                <div class="an-what-top"><b>{{ r.title }}</b><span [class]="'an-tag ' + r.group" [title]="groupLabel(r.group)">{{ r.kind_label || groupLabel(r.group) }}</span></div>
+                <div class="an-sum" [title]="r.summary || r.detail">{{ r.summary || r.detail }}</div>
+              </div>
+              <div class="an-meta" [title]="r.owner">
+                <span class="an-up">{{ r.owner === me() ? 'Me' : short(r.owner) }}</span>
+                <span class="an-age" [class.late]="late(r)">{{ age(r.since) }}</span>
+              </div>
               <div class="an-ic" (click)="$event.stopPropagation()">
                 <button need="actions:edit" type="button" class="an-b ok" (click)="act(r, 'done')" [attr.aria-label]="'Mark done: ' + r.caller"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Done</button>
                 <button need="actions:edit" type="button" class="an-b no" (click)="act(r, 'dismiss')" [attr.aria-label]="'Reject: ' + r.caller" title="Reject: this will not be done"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Reject</button>
-                @if (canOpenActionCall(r)) { <button type="button" class="an-b" (click)="source().openCall(r)" [attr.aria-label]="'Open the call with ' + r.caller"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 3h4v4M13 3L7 9M11 9.5V13H3V5h3.5"/></svg>Open call</button> }
+                @if (canOpenActionCall(r)) { <button type="button" class="an-b" (click)="source().openCall(r)" [attr.aria-label]="'Open the call with ' + r.caller" title="Open call"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 3h4v4M13 3L7 9M11 9.5V13H3V5h3.5"/></svg>Open</button> }
               </div>
             </div>
           } @empty { <p class="s-empty">{{ emptyText() }}</p> }
         }
         @if (cur().lane === 'agent') {
           <div class="an-lock"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>In retry or callback queue; summary unlocks once answered.</div>
-          <div class="an-h"><span>Supplier</span><span>The agent is</span><span>Call summary</span><span>Uploaded by</span><span>Next attempt</span><span>Attempts</span></div>
+          <div class="an-h"><span>Supplier</span><span>Status &amp; summary</span><span>Owner</span><span>Next attempt</span><span>Attempts</span></div>
           @for (r of pageRows(); track r.id) {
             <div class="an-r" style="cursor: default" title="Currently in progress / retry queued">
               <div class="an-who">@if (source().openSupplier && r.phone) { <button type="button" (click)="$event.stopPropagation(); source().openSupplier!(r.phone)" title="View supplier 360"><b>{{ r.caller }}</b></button> } @else { <b>{{ r.caller }}</b> }<span>{{ r.phone }}</span></div>
-              <div class="an-what"><span class="an-state"><i></i>{{ r.kind_label }}</span><span class="an-sum"><span>{{ r.title }}</span></span></div>
-              <div class="an-sum" [title]="r.summary || r.reason">{{ r.summary || r.reason }}</div>
-              <div class="an-up" data-l="Owner" [title]="r.owner">{{ r.owner === me() ? 'Me' : short(r.owner) }}</div>
-              <span class="an-age" data-l="Next attempt">{{ r.next_at ? nextText(r.next_at) : 'In the current run' }}</span>
+              <div class="an-what">
+                <div class="an-what-top"><span class="an-state"><i></i>{{ r.kind_label }}</span><span class="an-sum">{{ r.title }}</span></div>
+                <div class="an-sum" [title]="r.summary || r.reason">{{ r.summary || r.reason }}</div>
+              </div>
+              <div class="an-up" [title]="r.owner">{{ r.owner === me() ? 'Me' : short(r.owner) }}</div>
+              <span class="an-age">{{ r.next_at ? nextText(r.next_at) : 'In current run' }}</span>
               <span class="an-dots" role="img" [attr.aria-label]="r.made + ' of ' + r.total + ' attempts'">@for (d of dots(r); track $index) { <i [class.on]="d"></i> }<span>{{ r.made }}/{{ r.total }}</span></span>
             </div>
           } @empty { <p class="s-empty">The agent has no retries or reschedules queued.</p> }
         }
         @if (cur().lane === 'done') {
-          <div class="an-h"><span>Supplier</span><span>What it was</span><span>Call summary</span><span>Outcome</span><span>Closed by</span><span></span></div>
+          <div class="an-h"><span>Supplier</span><span>Action &amp; summary</span><span>Outcome</span><span>Closed</span><span></span></div>
           @for (r of pageRows(); track r.id) {
             <div class="an-r" [tabindex]="canOpenActionCall(r) ? 0 : -1" [style.cursor]="canOpenActionCall(r) ? 'pointer' : 'default'" (click)="canOpenActionCall(r) && source().openCall(r)" (keydown.enter)="canOpenActionCall(r) && source().openCall(r)" (keydown.space)="$event.preventDefault(); canOpenActionCall(r) && source().openCall(r)">
               <div class="an-who">@if (source().openSupplier && r.phone) { <button type="button" (click)="$event.stopPropagation(); source().openSupplier!(r.phone)" title="View supplier 360"><b>{{ r.caller }}</b></button> } @else { <b>{{ r.caller }}</b> }<span>{{ r.phone }}</span></div>
-              <div class="an-what"><b>{{ r.title }}</b><div class="an-tags"><span [class]="'an-tag ' + r.group" [title]="groupLabel(r.group)">{{ r.kind_label || groupLabel(r.group) }}</span></div></div>
-              <div class="an-sum">{{ r.summary || r.detail }}</div>
+              <div class="an-what">
+                <div class="an-what-top"><b>{{ r.title }}</b><span [class]="'an-tag ' + r.group" [title]="groupLabel(r.group)">{{ r.kind_label || groupLabel(r.group) }}</span></div>
+                <div class="an-sum" [title]="r.summary || r.detail">{{ r.summary || r.detail }}</div>
+              </div>
               <span><span class="an-out" [class.done]="r.closed === 'done'" [class.dismissed]="r.closed === 'dismissed'"><span aria-hidden="true">{{ r.closed === 'done' ? '✓ ' : '✕ ' }}</span>{{ r.closed === 'done' ? 'Done' : 'Rejected' }}</span></span>
-              <span class="an-age" data-l="Closed by">{{ short(r.closed_by || '') }} · {{ when(r.closed_at || null) }}</span>
+              <span class="an-age">{{ short(r.closed_by || '') }} · {{ when(r.closed_at || null) }}</span>
               <div class="an-ic" (click)="$event.stopPropagation()"><button type="button" class="an-b" (click)="act(r, 'reopen')" [attr.aria-label]="'Reopen ' + r.caller"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8a5 5 0 109-3"/><path d="M12 2v3H9"/></svg>Reopen</button></div>
             </div>
           } @empty { <p class="s-empty">Nothing closed yet.</p> }

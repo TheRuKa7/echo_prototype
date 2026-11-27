@@ -724,8 +724,17 @@ const COLORS = {
     .cr-groups-row th.cr-gin { color: var(--cr-accent); } .cr-groups-row th.cr-gout { color: var(--cr-good); }
     @media (max-width: 900px) { .cr-meta { width: 100%; } }
     @media (max-width: 720px) {
+      .cr-top { gap: 6px; }
+      .cr-seg { max-width: 100%; flex-wrap: wrap; }
+      .cr-menu { max-width: calc(100vw - 16px); }
+      .cr-flow-stage { padding: 10px; overflow-x: visible; }
+      .cr-fnode-flow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+      .cr-fwire { display: none; }
+      .cr-fcol { flex: none; min-width: 0; max-width: none; }
       .cr-tasks button { flex: 1 1 100%; min-height: 36px; }
-      .cr-status-head, .cr-log-head { flex-wrap: wrap; gap: 6px; }
+      .cr-status-head, .cr-log-head, .cr-tabs-bar { flex-wrap: wrap; gap: 6px; }
+      .cr-tabs { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
+      .cr-scroll { max-width: 100%; -webkit-overflow-scrolling: touch; }
       .cr-search { width: 100%; }
       .cr-pager { justify-content: space-between; }
       .cr-tab, .cr-toggle-btn, .cr-bhead, .cr-bline, .cr-log .cr-btn { min-height: 36px; }
