@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, ElementRef, HostListener, OnDestroy, ViewChild, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { NeedDirective } from '../shared-screens/preview';
 import { HintComponent } from '../hint/hint.component';
+import { AuthService } from '../../services/auth.service';
 import { ActivatedRoute, Router } from '@angular/router';
 import { copyText } from '../../utils/clipboard';
 
@@ -432,7 +433,7 @@ const COLORS: Record<string, string> = {
 
               @if (source().diagnostics) {
                 <section class="cp-card cp-diag">
-                  <div class="cp-card-head"><h2>Latency &amp; Diagnostics</h2><span class="cp-grow"></span>
+                  <div class="cp-card-head"><h2>Speed &amp; quality</h2><span class="cp-grow"></span>
                     <button type="button" class="cp-btn" [attr.aria-expanded]="diagOpen()" (click)="toggleDiag(c.id)">{{ diagOpen() ? 'Hide' : 'Show' }}</button></div>
                   @if (diagOpen()) {
                     @if (diag(); as dg) {
@@ -444,72 +445,70 @@ const COLORS: Record<string, string> = {
                       @if (dg.turns.length) {
                         <div class="cp-diag-strip">
                           <div class="cp-diag-pill">
-                            <span>Answer TTFA <app-hint text="Time to first audio from caller speech end: vad_hangover_ms + handoff_ms + response_ms + wire_ms."></app-hint></span>
+                            <span>Answer time <app-hint text="How fast the agent replied (typical p50 and slow p95), plus silence before the greeting."></app-hint></span>
                             <b>{{ dg.summary.ttfa_p50_ms ?? dg.summary.p50_ms ?? '—' }} ms</b>
                             <small class="cp-muted">p95 {{ dg.summary.ttfa_p95_ms ?? dg.summary.p90_ms ?? '—' }} ms · greet {{ dg.summary.greeting_ttfa_ms ?? '—' }} ms</small>
                           </div>
                           <div class="cp-diag-pill">
-                            <span>Pipeline work <app-hint text="Model pipeline duration per turn (response_ms): stt_ms + llm_ms + tts_first_chunk_ms + orchestrator gap."></app-hint></span>
+                            <span>Where time went <app-hint text="Median stage processing across Listen (speech to text), Think (reply model), and Speak (voice)."></app-hint></span>
                             <b>{{ dg.summary.response_p50_ms ?? '—' }} ms</b>
-                            <small class="cp-muted">p50 response_ms</small>
+                            <small class="cp-muted">{{ stageSummaryLine(dg) }}</small>
                           </div>
                           <div class="cp-diag-pill">
-                            <span>Turn health <app-hint text="Caller turns by outcome: interrupted, superseded, empty_transcript, or error. Click any turn below for stt/llm/tts steps."></app-hint></span>
+                            <span>Conversation quality <app-hint text="Caller turns, missed listen turns (didn't catch speech), talking over each other, and slow replies. Click a row below for details."></app-hint></span>
                             <b>{{ dg.summary.turns }} turns · {{ dg.summary.slow_turns }} slow</b>
-                            <small [class.cp-warn]="(dg.summary.errors || 0) > 0 || (dg.summary.empty_transcripts || 0) > 0">{{ dg.summary.interruptions }} intr · {{ dg.summary.superseded ?? 0 }} sup · {{ dg.summary.empty_transcripts ?? 0 }} empty · {{ dg.summary.errors ?? 0 }} err</small>
+                            <small [class.cp-warn]="(dg.summary.errors || 0) > 0 || (dg.summary.empty_transcripts || 0) > 0">{{ dg.summary.empty_transcripts ?? 0 }} missed listen · {{ dg.summary.interruptions }} intr · {{ dg.summary.errors ?? 0 }} err</small>
                           </div>
                           <div class="cp-diag-pill">
-                            <span>Speech &amp; Media <app-hint text="Agent-to-caller talk ratio, mean TTS characters per spoken turn, WebRTC/SIP packet loss and jitter."></app-hint></span>
-                            <b>{{ dg.summary.talk_ratio ?? '—' }}x talk</b>
-                            <small class="cp-muted">{{ dg.summary.avg_tts_chars ?? '—' }} ch · {{ dg.summary.packet_loss_pct ?? 0 }}% loss · {{ dg.summary.jitter_ms ?? 0 }}ms jit</small>
+                            <span>Tools &amp; capture <app-hint text="External tool integrations run during this call, errors encountered, and total tool wait time."></app-hint></span>
+                            <b>{{ dg.tools.length }} {{ dg.tools.length === 1 ? 'tool' : 'tools' }}</b>
+                            <small [class.cp-warn]="toolErrs(dg) > 0">{{ toolErrs(dg) }} err · {{ toolWaitMs(dg) }} ms wait</small>
                           </div>
                           <div class="cp-diag-pill">
-                            <span>Call cost <app-hint text="Estimated per-call cost across STT, LLM, TTS, and telephony stages."></app-hint></span>
-                            <b>{{ dg.summary.cost_usd != null ? ('$' + dg.summary.cost_usd.toFixed(4)) : '—' }}</b>
-                            <small class="cp-muted">@if (dg.summary.stage_cost; as sc) { ₹{{ (dg.summary.cost_inr ?? 0).toFixed(2) }} · stt {{ sc.stt.toFixed(3) }}/llm {{ sc.llm.toFixed(3) }}/tts {{ sc.tts.toFixed(3) }} }</small>
+                            <span>Cost &amp; talk <app-hint text="Estimated call spend and agent-to-caller talk balance across this call."></app-hint></span>
+                            <b>{{ dg.summary.cost_inr != null ? ('₹' + dg.summary.cost_inr.toFixed(2)) : '—' }}</b>
+                            <small class="cp-muted">Balance {{ dg.summary.talk_ratio ?? '—' }}x@if (isMoglix()) { · {{ dg.summary.packet_loss_pct ?? 0 }}% loss · {{ dg.summary.jitter_ms ?? 0 }}ms jit}</small>
                           </div>
                         </div>
-                        <div class="cp-scroll"><table class="cp-tbl"><thead><tr><th># / Kind</th><th>Outcome</th><th>Speech</th><th>Waterfall (VAD + HO + STT + LLM + TTS1 + Wire)</th><th>Resp</th><th>TTFA</th><th>Total</th></tr></thead><tbody>
+                        <div class="cp-scroll"><table class="cp-tbl"><thead><tr><th>#</th><th>Turn</th><th>Listen</th><th>Think</th><th>Speak</th><th>Answer time</th><th>Result</th></tr></thead><tbody>
                           @for (t of dg.turns; track t.n) {
                             <tr class="cp-turn-row" [class.cp-slow]="(t.ttfa_ms || 0) > 1400" [attr.aria-expanded]="expandedTurn() === t.n" (click)="toggleTurn(t.n)">
-                              <td>{{ expandedTurn() === t.n ? '▾' : '▸' }} <b>{{ t.n }}</b> <small class="cp-muted">{{ t.kind }}</small></td>
+                              <td>{{ expandedTurn() === t.n ? '▾' : '▸' }} <b>{{ t.n }}</b> <small class="cp-muted">{{ t.kind === 'system' ? 'Greeting' : 'Caller' }}</small></td>
                               <td>
-                                <span [class.cp-ok]="t.outcome === 'spoken'" [class.cp-warn]="t.outcome !== 'spoken'">{{ t.outcome }}</span>
+                                <div class="cp-wf-bar" [title]="turnBuilderTitle(t)">
+                                  <span [style.width.%]="stagePct(t, t.stt_ms)" style="background:#0284c7"></span>
+                                  <span [style.width.%]="stagePct(t, t.llm_ms)" style="background:#7c3aed"></span>
+                                  <span [style.width.%]="stagePct(t, t.tts_first_chunk_ms)" style="background:#059669"></span>
+                                </div>
+                                <small class="cp-muted cp-cut">{{ t.text || '—' }}</small>
+                              </td>
+                              <td>{{ t.stt_ms ? (t.stt_ms + ' ms') : '—' }}</td>
+                              <td>{{ t.llm_ms ? (t.llm_ms + ' ms') : '—' }}</td>
+                              <td>{{ t.tts_first_chunk_ms ? (t.tts_first_chunk_ms + ' ms') : '—' }}</td>
+                              <td><b>{{ t.ttfa_ms != null ? (t.ttfa_ms + ' ms') : '—' }}</b></td>
+                              <td>
+                                <span [class.cp-ok]="t.outcome === 'spoken'" [class.cp-warn]="t.outcome !== 'spoken'">{{ turnOutcomeLabel(t.outcome) }}</span>
                                 @if (t.interrupted) { <small class="cp-muted"> · intr</small> }
                               </td>
-                              <td>{{ t.speech_ms ? (t.speech_ms + ' ms') : '—' }}</td>
-                              <td>
-                                <div class="cp-wf-bar" [title]="turnWaterfallTitle(t)">
-                                  <span [style.width.%]="turnPct(t, t.vad_hangover_ms)" style="background:#94a3b8"></span>
-                                  <span [style.width.%]="turnPct(t, t.handoff_ms)" style="background:#64748b"></span>
-                                  <span [style.width.%]="turnPct(t, t.stt_ms)" style="background:#0284c7"></span>
-                                  <span [style.width.%]="turnPct(t, t.llm_ms)" style="background:#7c3aed"></span>
-                                  <span [style.width.%]="turnPct(t, t.tts_first_chunk_ms)" style="background:#059669"></span>
-                                  <span [style.width.%]="turnPct(t, t.wire_ms)" style="background:#d97706"></span>
-                                </div>
-                                <small class="cp-muted">vad {{ t.vad_hangover_ms }} · ho {{ t.handoff_ms }} · stt {{ t.stt_ms }} · llm {{ t.llm_ms }} · tts1 {{ t.tts_first_chunk_ms }} · w {{ t.wire_ms }}</small>
-                              </td>
-                              <td>{{ t.response_ms }} ms</td>
-                              <td><b>{{ t.ttfa_ms != null ? (t.ttfa_ms + ' ms') : '—' }}</b></td>
-                              <td>{{ t.total_ms }} ms</td>
                             </tr>
                             @if (expandedTurn() === t.n) {
                               <tr><td colspan="7" class="cp-step-box">
                                 <div class="cp-cut" style="margin-bottom:4px" [title]="t.text"><b>Agent said:</b> {{ t.text || '—' }}</div>
-                                <div class="cp-muted">vad_hangover_ms: <b>{{ t.vad_hangover_ms }}</b> · handoff_ms: <b>{{ t.handoff_ms }}</b> · orchestrator_gap_ms: <b>{{ t.orchestrator_gap_ms ?? 0 }}</b> · wire_ms: <b>{{ t.wire_ms }}</b></div>
+                                @if (isMoglix()) {
+                                  <div class="cp-muted">vad_hangover_ms: <b>{{ t.vad_hangover_ms }}</b> · handoff_ms: <b>{{ t.handoff_ms }}</b> · orchestrator_gap_ms: <b>{{ t.orchestrator_gap_ms ?? 0 }}</b> · wire_ms: <b>{{ t.wire_ms }}</b></div>
+                                }
                                 @if (t.steps?.length) {
                                   <table class="cp-tbl" style="margin-top:6px">
-                                    <thead><tr><th>Stage</th><th>Vendor · Model</th><th>First output</th><th>Total</th><th>Status</th><th>Error kind</th><th>Audio</th><th>Chars</th><th>Tool calls</th></tr></thead>
+                                    <thead><tr><th>Stage</th><th>Model</th><th>First sound</th><th>Total</th><th>Status</th>@if (isMoglix()) { <th>Error kind</th> }<th>Chars</th><th>Tool calls</th></tr></thead>
                                     <tbody>
                                       @for (st of t.steps ?? []; track st.stage + st.model) {
                                         <tr>
-                                          <td><b>{{ st.stage.toUpperCase() }}</b></td>
+                                          <td><b>{{ stageLabel(st.stage) }}</b>@if (isMoglix()) { <small class="cp-muted mono"> ({{ st.stage }})</small> }</td>
                                           <td>{{ st.vendor }} · <code>{{ st.model }}</code></td>
                                           <td>{{ st.first_output_ms }} ms</td>
                                           <td>{{ st.total_ms }} ms</td>
                                           <td><span [class.cp-ok]="st.status === 'ok'" [class.cp-warn]="st.status !== 'ok'">{{ st.status }}</span></td>
-                                          <td>{{ st.error_kind || '—' }}</td>
-                                          <td>{{ st.audio_ms ? (st.audio_ms + ' ms') : '—' }}</td>
+                                          @if (isMoglix()) { <td>{{ st.error_kind || '—' }}</td> }
                                           <td>{{ st.chars }}</td>
                                           <td>{{ st.tool_calls.length ? st.tool_calls.join(', ') : '—' }}</td>
                                         </tr>
@@ -714,6 +713,8 @@ export class CallPageComponent implements OnDestroy {
   readonly source = input.required<CallPageSource>();
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
+  protected readonly isMoglix = computed(() => this.auth.currentOrgId() === 'org_moglix');
 
   protected readonly id = signal('');
   protected readonly d = signal<CallDetail | null>(null);
@@ -738,14 +739,32 @@ export class CallPageComponent implements OnDestroy {
     this.source().diagnostics?.(id).then((d) => this.diag.set(d)).catch(() => this.diagOpen.set(false));
   }
   protected toggleTurn(n: number): void { this.expandedTurn.set(this.expandedTurn() === n ? null : n); }
-  protected turnPct(t: CallDiagnosticTurn, partMs: number): number {
+  protected stagePct(t: CallDiagnosticTurn, partMs: number): number {
     if (!partMs || partMs <= 0) return 0;
-    const denom = Math.max(1, t.vad_hangover_ms + t.handoff_ms + t.stt_ms + t.llm_ms + t.tts_first_chunk_ms + t.wire_ms + (t.orchestrator_gap_ms || 0));
+    const denom = Math.max(1, t.stt_ms + t.llm_ms + t.tts_first_chunk_ms);
     return Math.round((partMs / denom) * 1000) / 10;
   }
-  protected turnWaterfallTitle(t: CallDiagnosticTurn): string {
-    return `VAD ${t.vad_hangover_ms}ms · Handoff ${t.handoff_ms}ms · STT ${t.stt_ms}ms · LLM ${t.llm_ms}ms · TTS1 ${t.tts_first_chunk_ms}ms · Wire ${t.wire_ms}ms`;
+  protected stageLabel(stage: string): string {
+    return stage === 'stt' ? 'Listen' : stage === 'llm' ? 'Think' : stage === 'tts' ? 'Speak' : stage;
   }
+  protected turnOutcomeLabel(outcome: string): string {
+    if (outcome === 'spoken') return 'Replied';
+    if (outcome === 'empty_transcript') return 'Missed listen';
+    if (outcome === 'superseded') return 'Interrupted';
+    if (outcome === 'silent') return 'Silent';
+    return 'Error';
+  }
+  protected turnBuilderTitle(t: CallDiagnosticTurn): string {
+    return `Listen ${t.stt_ms}ms · Think ${t.llm_ms}ms · Speak ${t.tts_first_chunk_ms}ms`;
+  }
+  protected stageSummaryLine(dg: CallDiagnostics): string {
+    const caller = dg.turns.filter((t) => t.kind === 'caller' && t.outcome === 'spoken');
+    const src = caller.length ? caller : dg.turns;
+    const avg = (fn: (t: CallDiagnosticTurn) => number) => (src.length ? Math.round(src.reduce((s, x) => s + fn(x), 0) / src.length) : 0);
+    return `Listen ${avg((x) => x.stt_ms)} · Think ${avg((x) => x.llm_ms)} · Speak ${avg((x) => x.tts_first_chunk_ms)} ms`;
+  }
+  protected toolErrs(dg: CallDiagnostics): number { return dg.tools.filter((x) => x.status >= 300).length; }
+  protected toolWaitMs(dg: CallDiagnostics): number { return dg.tools.reduce((s, x) => s + (Number(x.ms) || 0), 0); }
   protected args(a: Record<string, unknown>): string { return Object.entries(a).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', '); }
   protected readonly channel = signal<'whatsapp' | 'email'>('whatsapp');
   protected readonly sending = signal(false);

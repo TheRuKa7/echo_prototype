@@ -26,7 +26,8 @@ export interface WaterfallPercentile {
 export interface ReportTelemetry {
   wall: {
     answer_rate: number | null; engagement_rate: number | null; short_call_rate: number | null;
-    goal_positive_rate: number | null; goal_partial_rate: number | null; goal_negative_rate: number | null;
+    goal_positive_rate: number | null; goal_partial_rate: number | null; goal_callback_rate?: number | null; goal_negative_rate: number | null;
+    success_rate?: number | null;
     ttfa_p50_ms: number | null; ttfa_p95_ms: number | null; greeting_ttfa_p50_ms: number | null;
     cost_per_goal_inr: number | null; cost_per_min_inr: number; tech_fail_rate: number | null;
     gated_rate: number | null; results_completeness: number | null;
@@ -35,12 +36,24 @@ export interface ReportTelemetry {
   health: {
     empty_transcript_rate: number; superseded_rate: number; turn_error_rate: number; failover_rate: number;
     analyze_lag_p95_s: number; redial_lag_p95_s: number; webhook_fail_rate: number; echo_clarix_delta: number;
-    steps: { stage: string; vendor: string; model: string; ok_rate: number; error_rate: number; empty_rate: number; cancelled_rate: number; top_error_kind: string }[];
+    steps: { stage: string; vendor: string; model: string; first_output_ms?: number; total_ms?: number; ok_rate: number; error_rate: number; empty_rate: number; cancelled_rate: number; top_error_kind: string }[];
   };
   economics: {
     cost_per_min_usd: number; cost_per_min_inr: number; cost_per_goal_inr: number | null;
     talk_min_per_goal: number | null; avg_tts_chars: number; talk_ratio: number;
     stage_share: { stt: number; llm: number; tts: number; telephony: number };
+  };
+  builder?: {
+    tool_error_rate: number; tool_p95_ms: number; outputs_pass_rate: number | null; phantom_actions: number;
+    barge_false_rate: number; barge_missed_rate: number;
+    offline_qa: { wer_pct: number; entity_acc_pct: number; task_pass_pct: number };
+    presets: { name: string; cost_per_goal_inr: number; ttfa_p50_ms: number; goal_rate: number }[];
+  };
+  internal?: {
+    media: { packet_loss_pct: number; jitter_ms: number; codec: string; khz_8_ok: boolean };
+    dial_contract: { intent_claim_miss: number; missing_config: number; backup_used: number };
+    sre: { bridge_down_queue: number; loop_lag_ms: number; concurrency_pct: number };
+    playback: { tts_cancel_ms: number; alignment_source: string; tag_leak: number };
   };
 }
 export interface CallingReport {
@@ -211,7 +224,7 @@ const COLORS = {
             <div class="cr-kpi">
               <div class="cr-kpi-top">
                 <span><i [class]="'cr-dot ' + kpiTone(tm.wall.answer_rate, 0.45, 0.25)"></i> Answer rate</span>
-                <app-hint text="Formula: answered_calls / contacts_dialled. High = clean CLI & prime hours. Low = spam-flagged DID or off-hours. Ideal: >= 45–60% (India B2B warm)."></app-hint>
+                <app-hint text="Share of planned contacts where a real conversation started (Answered ÷ Planned). If low, review calling hours, phone numbers, and sheet quality first. Target: >= 45%."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ pct(tm.wall.answer_rate) }}</div>
               <div class="cr-kpi-sub">{{ num(rep.headline.answered) }}/{{ num(rep.headline.planned) }} connected · Target &ge; 45%</div>
@@ -219,7 +232,7 @@ const COLORS = {
             <div class="cr-kpi">
               <div class="cr-kpi-top">
                 <span><i [class]="'cr-dot ' + kpiTone(tm.wall.engagement_rate, 0.75, 0.55)"></i> Engagement</span>
-                <app-hint text="Formula: completed dialogues (>=4 turns) / answered. Low = slow Greeting TTFA or weak opener. Ideal: >= 75%, Short calls (<30s) <= 12%."></app-hint>
+                <app-hint text="Share of answered calls that held a full conversation without hanging up under 30 seconds. Low engagement points to a slow hello or wrong contact. Target: >= 75%."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ pct(tm.wall.engagement_rate) }}</div>
               <div class="cr-kpi-sub">Short (&lt;30s): {{ pct(tm.wall.short_call_rate) }} · Target &ge; 75%</div>
@@ -227,26 +240,26 @@ const COLORS = {
             <div class="cr-kpi">
               <div class="cr-kpi-top">
                 <span><i [class]="'cr-dot ' + kpiTone(tm.wall.goal_positive_rate, 0.60, 0.40)"></i> Goal rate</span>
-                <app-hint text="Formula: goal_eval=positive / answered. Shows deterministic positive/partial/negative outcomes. Ideal: >= 60% positive, <= 20% partial."></app-hint>
+                <app-hint text="Clear wins (Positive outcomes ÷ Answered). The Success step in the funnel below is broader and also counts Partial answers and Callbacks."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ pct(tm.wall.goal_positive_rate) }}</div>
-              <div class="cr-kpi-sub">Part {{ pct(tm.wall.goal_partial_rate) }} · Neg {{ pct(tm.wall.goal_negative_rate) }}</div>
+              <div class="cr-kpi-sub">Part {{ pct(tm.wall.goal_partial_rate) }} · CB {{ pct(tm.wall.goal_callback_rate) }} · Neg {{ pct(tm.wall.goal_negative_rate) }}</div>
             </div>
             <div class="cr-kpi">
               <div class="cr-kpi-top">
-                <span><i [class]="'cr-dot ' + latTone(tm.wall.ttfa_p95_ms, 1400, 1900)"></i> Answer TTFA</span>
-                <app-hint text="Primary SLI = vad_hangover_ms + handoff_ms + response_ms + wire_ms (caller spoken turns). PSTN target: p50 <= 900ms, p95 <= 1400ms."></app-hint>
+                <span><i [class]="'cr-dot ' + kpiTone(rep.stats.avg_talk_seconds, 45, 25)"></i> Avg call length</span>
+                <app-hint text="Average talk time on answered calls, giving context for engagement and cost. Very short calls paired with low goals signal a weak opener."></app-hint>
               </div>
-              <div class="cr-kpi-val">{{ tm.wall.ttfa_p50_ms ?? '—' }} <small style="font-size:12px;color:var(--ds-text-muted)">/ {{ tm.wall.ttfa_p95_ms ?? '—' }} ms</small></div>
-              <div class="cr-kpi-sub">Greeting {{ tm.wall.greeting_ttfa_p50_ms ?? '—' }}ms · Target &le; 900/1400</div>
+              <div class="cr-kpi-val">{{ mmss(rep.stats.avg_talk_seconds) }}</div>
+              <div class="cr-kpi-sub">System issues: {{ pct(tm.wall.tech_fail_rate) }} · {{ num(rep.stats.dials) }} dials</div>
             </div>
             <div class="cr-kpi">
               <div class="cr-kpi-top">
                 <span><i [class]="'cr-dot ' + costTone(tm.wall.cost_per_goal_inr, 18, 28)"></i> Cost / goal</span>
-                <app-hint text="All-in spend (STT+LLM+TTS+Telephony) / positive goals. Fix goal & answer rates before swapping models. Ideal: <= ₹15/goal."></app-hint>
+                <app-hint text="Total spend divided by successful outcomes (Positive + Partial + Callback). Improve answer and goal rates before tuning spend. Target: <= ₹15/goal."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ tm.wall.cost_per_goal_inr != null ? ('₹' + tm.wall.cost_per_goal_inr) : '—' }}</div>
-              <div class="cr-kpi-sub">₹{{ tm.wall.cost_per_min_inr }}/min · Tech fail {{ pct(tm.wall.tech_fail_rate) }}</div>
+              <div class="cr-kpi-sub">₹{{ tm.wall.cost_per_min_inr }}/min of talk · Success {{ pct(rep.headline.success_rate) }}</div>
             </div>
           </div>
         }
@@ -256,101 +269,10 @@ const COLORS = {
             <span>Flow &amp; call status{{ unitName() ? ' · ' + unitName() : '' }}</span>
             <span class="cr-grow"></span>
             <span class="cr-muted">{{ num(rep.headline.planned) }} planned · {{ num(rep.stats.dials) }} dials · avg {{ mmss(rep.stats.avg_talk_seconds) }}</span>
-            @if (rep.telemetry) {
-              <button type="button" class="cr-toggle-btn" [attr.aria-expanded]="telemetryOpen()" (click)="telemetryOpen.set(!telemetryOpen())">
-                {{ telemetryOpen() ? 'Hide telemetry ▴' : 'Telemetry & cascade ▾' }}
-              </button>
-            }
             <button type="button" class="cr-toggle-btn" [attr.aria-expanded]="breakdownOpen()" (click)="breakdownOpen.set(!breakdownOpen())">
               {{ breakdownOpen() ? 'Hide breakdown ▴' : 'Show breakdown ▾' }}
             </button>
           </div>
-          @if (telemetryOpen() && rep.telemetry; as tm) {
-            @let wf = wfMode() === 'p50' ? tm.waterfall.p50 : tm.waterfall.p95;
-            <div class="cr-telem" role="region" aria-label="Cascaded pipeline telemetry and unit economics">
-              <div class="cr-tcard">
-                <div class="cr-thead">
-                  <span>Turn waterfall <app-hint text="Answer TTFA = vad_hangover_ms + handoff_ms + response_ms + wire_ms. Orchestrator gap = response_ms - (stt_ms + llm_ms + tts_first_chunk_ms)."></app-hint></span>
-                  <div class="seg" style="padding:1px">
-                    <button type="button" style="min-height:20px;padding:0 6px;font-size:10.5px" [class.on]="wfMode() === 'p50'" (click)="wfMode.set('p50')">p50</button>
-                    <button type="button" style="min-height:20px;padding:0 6px;font-size:10.5px" [class.on]="wfMode() === 'p95'" (click)="wfMode.set('p95')">p95</button>
-                  </div>
-                </div>
-                <div class="cr-wf-track" [title]="'Total Answer TTFA: ' + wf.total_ttfa_ms + 'ms'">
-                  <span [style.width.%]="wfPct(wf, wf.vad_hangover_ms)" style="background:#64748b" [title]="'VAD hangover ' + wf.vad_hangover_ms + 'ms'"></span>
-                  <span [style.width.%]="wfPct(wf, wf.handoff_ms)" style="background:#94a3b8" [title]="'Handoff ' + wf.handoff_ms + 'ms'"></span>
-                  <span [style.width.%]="wfPct(wf, wf.stt_ms)" style="background:#3b82f6" [title]="'STT ' + wf.stt_ms + 'ms'"></span>
-                  <span [style.width.%]="wfPct(wf, wf.llm_ms)" style="background:#f59e0b" [title]="'LLM ' + wf.llm_ms + 'ms'"></span>
-                  <span [style.width.%]="wfPct(wf, wf.tts_first_chunk_ms)" style="background:#10b981" [title]="'TTS ' + wf.tts_first_chunk_ms + 'ms'"></span>
-                  <span [style.width.%]="wfPct(wf, wf.wire_ms)" style="background:#8b5cf6" [title]="'Wire (server) ' + wf.wire_ms + 'ms'"></span>
-                  <span [style.width.%]="wfPct(wf, wf.orchestrator_gap_ms)" style="background:#ec4899" [title]="'Gap ' + wf.orchestrator_gap_ms + 'ms'"></span>
-                </div>
-                <div class="cr-wf-chips">
-                  <span class="cr-wf-chip"><i style="background:#64748b"></i>VAD <b>{{ wf.vad_hangover_ms }}ms</b></span>
-                  <span class="cr-wf-chip"><i style="background:#94a3b8"></i>Handoff <b>{{ wf.handoff_ms }}ms</b></span>
-                  <span class="cr-wf-chip"><i style="background:#3b82f6"></i>STT <b>{{ wf.stt_ms }}ms</b></span>
-                  <span class="cr-wf-chip"><i style="background:#f59e0b"></i>LLM <b>{{ wf.llm_ms }}ms</b></span>
-                  <span class="cr-wf-chip"><i style="background:#10b981"></i>TTS <b>{{ wf.tts_first_chunk_ms }}ms</b></span>
-                  <span class="cr-wf-chip"><i style="background:#8b5cf6"></i>Wire <b>{{ wf.wire_ms }}ms</b></span>
-                  <span class="cr-wf-chip"><i style="background:#ec4899"></i>Gap <b>{{ wf.orchestrator_gap_ms }}ms</b></span>
-                  <span class="cr-wf-chip">Response <b>{{ wf.response_ms }}ms</b></span>
-                </div>
-              </div>
-
-              <div class="cr-tcard">
-                <div class="cr-thead">
-                  <span>Step, Turn &amp; Sync Health <app-hint text="Per-step ok/error/empty/cancelled rates plus post-call analyze lag, redial lag, and Echo-Clarix count delta."></app-hint></span>
-                  <span class="mono" style="font-size:10.5px">Delta: {{ tm.health.echo_clarix_delta }}</span>
-                </div>
-                <div class="cr-wf-chips">
-                  <span class="cr-wf-chip">Empty STT <b>{{ pct(tm.health.empty_transcript_rate) }}</b></span>
-                  <span class="cr-wf-chip">Superseded <b>{{ pct(tm.health.superseded_rate) }}</b></span>
-                  <span class="cr-wf-chip">Failover <b>{{ pct(tm.health.failover_rate) }}</b></span>
-                  <span class="cr-wf-chip">Analyze p95 <b>{{ tm.health.analyze_lag_p95_s }}s</b></span>
-                  <span class="cr-wf-chip">Redial p95 <b>{{ tm.health.redial_lag_p95_s }}s</b></span>
-                  <span class="cr-wf-chip">Webhook err <b>{{ pct(tm.health.webhook_fail_rate) }}</b></span>
-                </div>
-                <table class="cr-st-tbl">
-                  <thead><tr><th>Stage</th><th>Model</th><th>OK</th><th>Empty</th><th>Cancel</th><th>Err</th></tr></thead>
-                  <tbody>
-                    @for (st of tm.health.steps; track st.stage) {
-                      <tr>
-                        <td><b class="mono">{{ st.stage.toUpperCase() }}</b></td>
-                        <td class="cr-muted">{{ st.model }}</td>
-                        <td>{{ pct(st.ok_rate) }}</td>
-                        <td>{{ pct(st.empty_rate) }}</td>
-                        <td>{{ pct(st.cancelled_rate) }}</td>
-                        <td>{{ pct(st.error_rate) }}</td>
-                      </tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-
-              <div class="cr-tcard">
-                <div class="cr-thead">
-                  <span>Unit Economics &amp; Speech <app-hint text="Stage Cost Share (STT/LLM/TTS/Telephony) from audio_ms, chars & CDR, plus Talk Min/Goal and Agent Verbosity."></app-hint></span>
-                  <span class="mono" style="font-size:10.5px">{{ '$' + tm.economics.cost_per_min_usd.toFixed(3) }}/m</span>
-                </div>
-                <div class="cr-wf-track" title="Stage Cost Share %">
-                  <span [style.width.%]="tm.economics.stage_share.stt" style="background:#3b82f6" [title]="'STT ' + tm.economics.stage_share.stt + '%'"></span>
-                  <span [style.width.%]="tm.economics.stage_share.llm" style="background:#f59e0b" [title]="'LLM ' + tm.economics.stage_share.llm + '%'"></span>
-                  <span [style.width.%]="tm.economics.stage_share.tts" style="background:#10b981" [title]="'TTS ' + tm.economics.stage_share.tts + '%'"></span>
-                  <span [style.width.%]="tm.economics.stage_share.telephony" style="background:#64748b" [title]="'Telephony ' + tm.economics.stage_share.telephony + '%'"></span>
-                </div>
-                <div class="cr-wf-chips">
-                  <span class="cr-wf-chip"><i style="background:#3b82f6"></i>STT <b>{{ tm.economics.stage_share.stt }}%</b></span>
-                  <span class="cr-wf-chip"><i style="background:#f59e0b"></i>LLM <b>{{ tm.economics.stage_share.llm }}%</b></span>
-                  <span class="cr-wf-chip"><i style="background:#10b981"></i>TTS <b>{{ tm.economics.stage_share.tts }}%</b></span>
-                  <span class="cr-wf-chip"><i style="background:#64748b"></i>Tel <b>{{ tm.economics.stage_share.telephony }}%</b></span>
-                  <span class="cr-wf-chip">Min/goal <b>{{ tm.economics.talk_min_per_goal ?? '—' }}m</b></span>
-                  <span class="cr-wf-chip">Verbosity <b>{{ tm.economics.avg_tts_chars }} ch</b></span>
-                  <span class="cr-wf-chip">Talk ratio <b>{{ tm.economics.talk_ratio }}x</b></span>
-                  <span class="cr-wf-chip">Complete <b>{{ pct(tm.wall.results_completeness) }}</b></span>
-                </div>
-              </div>
-            </div>
-          }
           <div class="cr-bar" role="img" [attr.aria-label]="'Call status of ' + rep.headline.planned + ' planned calls'">
             @for (g of groups(); track g.key) { @if (g.count) { <span [style.width.%]="g.width" [style.background]="g.color" [title]="g.label + ': ' + g.count + ' (' + pct(g.width / 100) + ' of planned)'"></span> } }
           </div>
@@ -902,20 +824,11 @@ export class CallingReportComponent {
 
   /** Breakdown tree shown by default beneath each node; user can collapse it. */
   protected readonly breakdownOpen = signal(true);
-  protected readonly telemetryOpen = signal(false);
-  protected readonly wfMode = signal<'p50' | 'p95'>('p50');
   protected readonly colFiltersOpen = signal(true);
 
-  protected wfPct(wf: WaterfallPercentile, v: number): number {
-    return wf.total_ttfa_ms > 0 ? Math.max(2, Math.round((v / wf.total_ttfa_ms) * 100)) : 0;
-  }
   protected kpiTone(v: number | null | undefined, good: number, warn: number): string {
     if (v == null) return '';
     return v >= good ? 'good' : v >= warn ? 'warn' : 'bad';
-  }
-  protected latTone(v: number | null | undefined, goodMax: number, warnMax: number): string {
-    if (v == null) return '';
-    return v <= goodMax ? 'good' : v <= warnMax ? 'warn' : 'bad';
   }
   protected costTone(v: number | null | undefined, goodMax: number, warnMax: number): string {
     if (v == null) return '';

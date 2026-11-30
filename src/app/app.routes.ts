@@ -6,6 +6,7 @@ import { runGuard } from './guards/run.guard';
 import { LoginComponent } from './components/login/login.component';
 import { ShellComponent } from './components/shell/shell.component';
 import { OverviewComponent } from './pages/overview/overview.component';
+import { MetricsComponent } from './pages/metrics/metrics.component';
 import { CallConsoleComponent } from './pages/call-console/call-console.component';
 import { AgentsComponent } from './pages/agents/agents.component';
 import { AgentDetailComponent } from './pages/agent-detail/agent-detail.component';
@@ -23,6 +24,7 @@ export const routes: Routes = [
     canActivate: [authGuard],
     children: [
       { path: 'overview', component: OverviewComponent, title: 'Overview · Echo' },
+      { path: 'metrics', component: MetricsComponent, title: 'Metrics · Echo' },
       { path: 'console', component: CallConsoleComponent, canActivate: [runGuard], title: 'Call console · Echo' },
       // One call page for every call list (same page as Clarix). Old contact links land on it too.
       { path: 'calls', component: EchoCallLogsPage, title: 'Call logs · Echo' },

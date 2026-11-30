@@ -12,6 +12,7 @@ import { setPreviewAs } from '../shared-screens/preview';
 
 const NAV = [
   { to: '/overview', icon: 'overview', label: 'Overview', need: 'dashboard:view' },
+  { to: '/metrics', icon: 'barChart', label: 'Metrics', need: 'dashboard:view' },
   { to: '/console', icon: 'mic', label: 'Call console', runOnly: true, need: 'calls:view' },
   { to: '/calls', icon: 'phone', label: 'Call logs', need: 'calls:view' },
   // platform_admin OR agent_admin server-side (AgentAdminGuard); hidden here
@@ -29,7 +30,7 @@ const NAV = [
 ] as { to: string; icon: string; label: string; agentAdminOnly?: boolean; orgAdminOnly?: boolean; runOnly?: boolean; need: string }[];
 // While previewing someone (Team and access), a page their roles do not reach shows a notice instead.
 const PAGE_NEED: [RegExp, string, string][] = [
-  [/^\/overview/, 'dashboard:view', 'Overview'], [/^\/console/, 'calls:view', 'Call console'], [/^\/calls/, 'calls:view', 'Call logs'],
+  [/^\/overview/, 'dashboard:view', 'Overview'], [/^\/metrics/, 'dashboard:view', 'Metrics'], [/^\/console/, 'calls:view', 'Call console'], [/^\/calls/, 'calls:view', 'Call logs'],
   [/^\/agents\/new/, 'agents:create', 'New agent'], [/^\/agents/, 'agents:view', 'Agents'],
   [/^\/playground/, 'agents:view', 'Agent playground'], [/^\/campaigns\/new/, 'campaigns:create', 'New campaign'], [/^\/campaigns/, 'campaigns:view', 'Campaigns'],
   [/^\/follow-ups/, 'actions:view', 'Action needed'], [/^\/suppliers/, 'calls:view', 'Supplier'], [/^\/team/, 'people:view', 'Team'],

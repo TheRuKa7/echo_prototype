@@ -114,7 +114,8 @@ function buildTelemetry(rows, { uploaded, pl, settled, pu, an, su, open, talk, d
   const bad = n('bad_data');
   const gated = bad + n('stopped');
   const shortCalls = rows.filter((r) => BOX.answered(r) && ((Number(r.duration_seconds) || 0) < 30 || BOX.not_given_time(r))).length;
-  const pos = n('accepted') + n('follow_up') + n('callback');
+  const posOnly = n('accepted');
+  const cbCount = n('callback') + n('follow_up');
   const part = n('partial');
   const neg = n('negative') + n('not_successful');
   const techFail = n('system_issue');
@@ -143,7 +144,7 @@ function buildTelemetry(rows, { uploaded, pl, settled, pu, an, su, open, talk, d
   const ttfa95 = vad95 + handoff95 + response95 + wire95;
   const greeting50 = 340 + (h % 60);
 
-  // Unit economics from talk_seconds + dial attempts
+  // Unit economics from talk_seconds + dial attempts (Goal cost denominator frozen to Success)
   const talkMin = Math.max(0.1, talk / 60);
   const sttUsd = talkMin * 0.006;
   const llmUsd = talkMin * 0.011;
@@ -151,7 +152,7 @@ function buildTelemetry(rows, { uploaded, pl, settled, pu, an, su, open, talk, d
   const telUsd = Math.max(talkMin, dials * 0.15) * 0.008;
   const totalUsd = sttUsd + llmUsd + ttsUsd + telUsd;
   const totalInr = totalUsd * 85;
-  const goals = Math.max(pos, su);
+  const goals = su;
   const costPerMinUsd = an ? round3(totalUsd / talkMin) : 0;
   const costPerMinInr = an ? round1(totalInr / talkMin) : 0;
   const costPerGoalInr = goals ? round1(totalInr / goals) : null;
@@ -165,9 +166,11 @@ function buildTelemetry(rows, { uploaded, pl, settled, pu, an, su, open, talk, d
       answer_rate: pct(an, pl),
       engagement_rate: pct(an - shortCalls, an),
       short_call_rate: pct(shortCalls, an),
-      goal_positive_rate: pct(pos, an),
+      goal_positive_rate: pct(posOnly, an),
       goal_partial_rate: pct(part, an),
+      goal_callback_rate: pct(cbCount, an),
       goal_negative_rate: pct(neg, an),
+      success_rate: pct(su, an),
       ttfa_p50_ms: an ? ttfa50 : null,
       ttfa_p95_ms: an ? ttfa95 : null,
       greeting_ttfa_p50_ms: an ? greeting50 : null,
@@ -211,9 +214,9 @@ function buildTelemetry(rows, { uploaded, pl, settled, pu, an, su, open, talk, d
       webhook_fail_rate: 0.001,
       echo_clarix_delta: gaps.length,
       steps: [
-        { stage: 'stt', vendor: 'Sarvam', model: 'saaras-v4', ok_rate: 0.986, error_rate: 0.002, empty_rate: 0.012, cancelled_rate: 0.000, top_error_kind: 'empty' },
-        { stage: 'llm', vendor: 'OpenAI', model: 'gpt-6-luna', ok_rate: 0.994, error_rate: 0.003, empty_rate: 0.001, cancelled_rate: 0.002, top_error_kind: 'timeout' },
-        { stage: 'tts', vendor: 'Sarvam', model: 'bulbul-v3', ok_rate: 0.962, error_rate: 0.002, empty_rate: 0.000, cancelled_rate: 0.036, top_error_kind: 'none' },
+        { stage: 'stt', vendor: 'Sarvam', model: 'saaras-v4', first_output_ms: Math.max(40, stt50 - 38), total_ms: stt50, ok_rate: 0.986, error_rate: 0.002, empty_rate: 0.012, cancelled_rate: 0.000, top_error_kind: 'empty' },
+        { stage: 'llm', vendor: 'OpenAI', model: 'gpt-6-luna', first_output_ms: Math.max(95, llm50 - 150), total_ms: llm50, ok_rate: 0.994, error_rate: 0.003, empty_rate: 0.001, cancelled_rate: 0.002, top_error_kind: 'timeout' },
+        { stage: 'tts', vendor: 'Sarvam', model: 'bulbul-v3', first_output_ms: tts50, total_ms: tts50 + 620, ok_rate: 0.962, error_rate: 0.002, empty_rate: 0.000, cancelled_rate: 0.036, top_error_kind: 'none' },
       ],
     },
     economics: {
@@ -228,6 +231,47 @@ function buildTelemetry(rows, { uploaded, pl, settled, pu, an, su, open, talk, d
         llm: pctShare(llmUsd),
         tts: pctShare(ttsUsd),
         telephony: Math.max(0, 100 - pctShare(sttUsd) - pctShare(llmUsd) - pctShare(ttsUsd)),
+      },
+    },
+    builder: {
+      tool_error_rate: an ? round3(0.008 + ((h % 7) / 1000)) : 0,
+      tool_p95_ms: an ? 290 + (h % 140) : 0,
+      outputs_pass_rate: an ? round3(Math.max(0.82, 0.94 - ((h % 9) / 100))) : null,
+      phantom_actions: 0,
+      barge_false_rate: an ? round3(0.018 + ((h % 8) / 1000)) : 0,
+      barge_missed_rate: an ? round3(0.011 + ((h % 6) / 1000)) : 0,
+      offline_qa: {
+        wer_pct: round1(6.8 + ((h % 25) / 10)),
+        entity_acc_pct: round1(94.2 + ((h % 35) / 10)),
+        task_pass_pct: round1(88.5 + ((h % 60) / 10)),
+      },
+      presets: [
+        { name: 'Balanced Cascade (Sarvam Listen + GPT-6 Think + Bulbul Speak)', cost_per_goal_inr: costPerGoalInr ? round1(costPerGoalInr) : 14.2, ttfa_p50_ms: ttfa50, goal_rate: pct(posOnly, an) ?? 0.42 },
+        { name: 'Speed Cascade (Sarvam Listen + Gemini Flash + Sonic Speak)', cost_per_goal_inr: costPerGoalInr ? round1(costPerGoalInr * 0.94) : 13.4, ttfa_p50_ms: Math.max(620, ttfa50 - 190), goal_rate: pct(posOnly, an) != null ? round3(Math.max(0.1, (pct(posOnly, an) || 0) - 0.02)) : 0.40 },
+        { name: 'Realtime Native (Gemini Live)', cost_per_goal_inr: costPerGoalInr ? round1(costPerGoalInr * 1.18) : 16.8, ttfa_p50_ms: Math.max(540, ttfa50 - 280), goal_rate: pct(posOnly, an) != null ? round3(Math.min(0.95, (pct(posOnly, an) || 0) + 0.03)) : 0.45 },
+      ],
+    },
+    internal: {
+      media: {
+        packet_loss_pct: an ? round1(0.1 + ((h % 4) * 0.1)) : 0,
+        jitter_ms: an ? 11 + (h % 12) : 0,
+        codec: 'PCMA 8 kHz (Ozonetel) → Opus 16 kHz',
+        khz_8_ok: true,
+      },
+      dial_contract: {
+        intent_claim_miss: h % 3 === 0 ? 1 : 0,
+        missing_config: 0,
+        backup_used: h % 5 === 0 ? 1 : 0,
+      },
+      sre: {
+        bridge_down_queue: 0,
+        loop_lag_ms: 4 + (h % 7),
+        concurrency_pct: Math.min(92, Math.max(8, (open * 6) + (h % 24))),
+      },
+      playback: {
+        tts_cancel_ms: 42 + (h % 28),
+        alignment_source: 'word_timestamps_v2',
+        tag_leak: 0,
       },
     },
   };
