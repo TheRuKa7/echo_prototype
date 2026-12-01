@@ -253,7 +253,7 @@
                 Enrichment@if (enrichment().enabled) { · On }
               </button>
               <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'converter'" [class.on]="inputsTab() === 'converter'" (click)="setInputsTab('converter')">
-                Converter@if (converters().input.mode !== 'none') { · {{ converters().input.mode === 'builtin' ? 'Built-in' : 'Webhook' }} }
+                Converter@if (converterModeLabel('input')) { · {{ converterModeLabel('input') }} }
               </button>
             </div>
           </div>
@@ -410,11 +410,13 @@
           @if (inputsTab() === 'converter') {
             <div class="set-box" style="gap:10px">
               <div class="set-title">Input sheet converter</div>
-              <div class="set-help">Use when teams upload custom ERP spreadsheets (like PI Industries’ multi-line Open PO sheet) so Echo converts them into compatible call rows automatically.</div>
+              <div class="set-help">Convert custom spreadsheets into Echo call rows visually in the UI, via Python / YAML / JSON script, a built-in preset, or a custom webhook.</div>
               <div class="ra-two">
                 <label class="field"><span class="field-label">Converter mode</span>
                   <select class="select" [ngModel]="converters().input.mode" (ngModelChange)="patchConverter('input', {mode: $event})">
                     <option value="none">None (sheet already matches agent inputs)</option>
+                    <option value="builder">Visual builder (create rules in UI)</option>
+                    <option value="script">Script / Spec (Python, YAML, JSON)</option>
                     <option value="builtin">Built-in converter preset</option>
                     <option value="webhook">Custom webhook converter</option>
                   </select></label>
@@ -432,11 +434,142 @@
                     <input class="input mono" [ngModel]="converters().input.webhook_url" (ngModelChange)="patchConverter('input', {webhook_url: $event})" placeholder="https://erp.example.com/api/convert-input" /></label>
                 }
               </div>
-              <div style="display:flex; justify-content:flex-end">
-                <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('input')">
-                  {{ convTestBusy() ? 'Testing…' : 'Test input converter' }}
-                </button>
-              </div>
+
+              @if (converters().input.mode === 'builtin') {
+                <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center">
+                  <button type="button" class="btn btn-sm" (click)="customizePresetInBuilder('input')">Customize in Visual Builder</button>
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('input')">
+                    {{ convTestBusy() ? 'Testing…' : 'Test input converter' }}
+                  </button>
+                </div>
+              }
+
+              @if (converters().input.mode === 'builder') {
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; justify-content:space-between">
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="applyBuilderStarter('input', 'pi')">Starter: PI Open Lines</button>
+                    <button type="button" class="btn btn-sm" (click)="applyBuilderStarter('input', 'saaniya')">Starter: Saaniya OMT</button>
+                    <button type="button" class="btn btn-sm" (click)="applyBuilderStarter('input', 'blank')">Reset</button>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="exportBuilderToScript('input', 'json')">As JSON</button>
+                    <button type="button" class="btn btn-sm" (click)="exportBuilderToScript('input', 'yaml')">As YAML</button>
+                    <button type="button" class="btn btn-sm" (click)="exportBuilderToScript('input', 'python')">Generate Python</button>
+                  </div>
+                </div>
+
+                <div class="set-box" style="gap:8px">
+                  <div style="font-weight:600; font-size:12.5px">1. Filter out / Skip rows</div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Skip when column</span>
+                      <input class="input mono" [ngModel]="converters().input.builder.skip_column" (ngModelChange)="patchConverterBuilder('input', {skip_column: $event})" placeholder="PO_Item_Status_Value" /></label>
+                    <label class="field"><span class="field-label">Matches any value (comma-separated)</span>
+                      <input class="input mono" [ngModel]="converters().input.builder.skip_values" (ngModelChange)="patchConverterBuilder('input', {skip_values: $event})" placeholder="PICKUP_DONE, CLOSED, CANCELLED" /></label>
+                  </div>
+                </div>
+
+                <div class="set-box" style="gap:8px">
+                  <div style="display:flex; justify-content:space-between; align-items:center">
+                    <span style="font-weight:600; font-size:12.5px">2. Classify &amp; urgency flow rules</span>
+                    <button type="button" class="btn btn-sm" (click)="addClassifyRule()"><app-icon name="plus" [size]="12"></app-icon> Add rule</button>
+                  </div>
+                  @for (rule of classifyRules(); track $index; let ri = $index) {
+                    <div style="display:grid; grid-template-columns:1.1fr 120px 1fr 1.1fr 30px; gap:6px; align-items:center">
+                      <input class="input mono" [ngModel]="rule.column" (ngModelChange)="patchClassifyRule(ri, {column: $event})" placeholder="Column (e.g. final_cdd)" />
+                      <select class="select" [ngModel]="rule.op" (ngModelChange)="patchClassifyRule(ri, {op: $event})">
+                        <option value="equals">equals</option>
+                        <option value="contains">contains</option>
+                        <option value="not_in">not in</option>
+                        <option value="lt_today">before day offset</option>
+                        <option value="within_days">within N days</option>
+                      </select>
+                      <input class="input mono" [ngModel]="rule.value" (ngModelChange)="patchClassifyRule(ri, {value: $event})" placeholder="Value / days" />
+                      <input class="input mono" [ngModel]="rule.set_flow" (ngModelChange)="patchClassifyRule(ri, {set_flow: $event})" placeholder="Flow tag" />
+                      <button type="button" class="btn-icon" aria-label="Remove rule" (click)="removeClassifyRule(ri)"><app-icon name="trash" [size]="12"></app-icon></button>
+                    </div>
+                  }
+                </div>
+
+                <div class="set-box" style="gap:8px">
+                  <div style="font-weight:600; font-size:12.5px">3. Group, sort &amp; split calls</div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Row mapping cardinality</span>
+                      <select class="select" [ngModel]="converters().input.builder.cardinality" (ngModelChange)="patchConverterBuilder('input', {cardinality: $event})">
+                        <option value="1:1">1:1 (1 row per call)</option>
+                        <option value="N:1">N:1 Group rows into 1 call</option>
+                        <option value="1:N">1:N Fan-out 1 row into N calls</option>
+                      </select></label>
+                    <label class="field"><span class="field-label">Group by column(s)</span>
+                      <input class="input mono" [ngModel]="converters().input.builder.group_by" (ngModelChange)="patchConverterBuilder('input', {group_by: $event})" placeholder="supplier_code or call_type, supplier_id" /></label>
+                  </div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Sort items within call by</span>
+                      <input class="input mono" [ngModel]="converters().input.builder.sort_by" (ngModelChange)="patchConverterBuilder('input', {sort_by: $event})" placeholder="flow_priority, due_date" /></label>
+                    <label class="field"><span class="field-label">Max items per call &amp; overflow</span>
+                      <div style="display:flex; gap:6px">
+                        <input class="input" type="number" min="1" max="50" style="width:80px" [ngModel]="converters().input.builder.max_items_per_call" (ngModelChange)="patchConverterBuilder('input', {max_items_per_call: +$event || 8})" />
+                        <select class="select" [ngModel]="converters().input.builder.overflow" (ngModelChange)="patchConverterBuilder('input', {overflow: $event})">
+                          <option value="split">Split extra calls</option>
+                          <option value="bulk_flag">Flag Bulk Portal call</option>
+                        </select>
+                      </div></label>
+                  </div>
+                </div>
+
+                <div class="set-box" style="gap:8px">
+                  <div style="font-weight:600; font-size:12.5px">4. Spoken formatting &amp; lossless lineage</div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Phonetic 3-digit chunk columns</span>
+                      <input class="input mono" [ngModel]="converters().input.builder.phonetic_columns" (ngModelChange)="patchConverterBuilder('input', {phonetic_columns: $event})" placeholder="po_number, spo_id" /></label>
+                    <label class="field"><span class="field-label">Prompt item line template</span>
+                      <input class="input mono" [ngModel]="converters().input.builder.prompt_template" (ngModelChange)="patchConverterBuilder('input', {prompt_template: $event})" /></label>
+                  </div>
+                  <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer">
+                    <input type="checkbox" [ngModel]="converters().input.builder.preserve_orig_row_idx" (ngModelChange)="patchConverterBuilder('input', {preserve_orig_row_idx: !!$event})" />
+                    <span>Stamp <code class="mono">_orig_row_idx</code> on every uploaded row for lossless round-trip export</span>
+                  </label>
+                </div>
+
+                <div style="display:flex; justify-content:flex-end">
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('input')">
+                    {{ convTestBusy() ? 'Testing…' : 'Test input builder' }}
+                  </button>
+                </div>
+              }
+
+              @if (converters().input.mode === 'script') {
+                <input #inConvFile type="file" accept=".py,.yaml,.yml,.json,.txt" hidden (change)="onConverterScriptUploaded('input', $event)" />
+                <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center">
+                  <div class="seg" role="group" aria-label="Script format">
+                    <button type="button" [class.on]="converters().input.script_format === 'python'" (click)="patchConverter('input', {script_format: 'python'})">Python (.py)</button>
+                    <button type="button" [class.on]="converters().input.script_format === 'yaml'" (click)="patchConverter('input', {script_format: 'yaml'})">YAML (.yaml)</button>
+                    <button type="button" [class.on]="converters().input.script_format === 'json'" (click)="patchConverter('input', {script_format: 'json'})">JSON (.json)</button>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="inConvFile.click()"><app-icon name="upload" [size]="12"></app-icon> Upload script</button>
+                    <button type="button" class="btn btn-sm" (click)="loadScriptStarter('input', converters().input.script_format, 'pi')">PI</button>
+                    <button type="button" class="btn btn-sm" (click)="loadScriptStarter('input', converters().input.script_format, 'saaniya')">Saaniya</button>
+                    <button type="button" class="btn btn-sm" (click)="copyConverterScript('input')">Copy</button>
+                    <button type="button" class="btn btn-sm" (click)="downloadConverterScript('input')">Download</button>
+                  </div>
+                </div>
+                <textarea class="input mono" rows="10" style="font-size:12px; line-height:1.45" [ngModel]="converters().input.script_code" (ngModelChange)="patchConverter('input', {script_code: $event})" placeholder="Paste or upload Python (def convert_input), YAML, or JSON converter spec…"></textarea>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+                  <span class="set-help mono">{{ converters().input.script_filename || ('input_converter.' + (converters().input.script_format === 'python' ? 'py' : converters().input.script_format)) }} · {{ scriptLineCount('input') }} lines</span>
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('input')">
+                    {{ convTestBusy() ? 'Validating…' : 'Validate & test script' }}
+                  </button>
+                </div>
+              }
+
+              @if (converters().input.mode === 'none' || converters().input.mode === 'webhook') {
+                <div style="display:flex; justify-content:flex-end">
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('input')">
+                    {{ convTestBusy() ? 'Testing…' : 'Test input converter' }}
+                  </button>
+                </div>
+              }
+
               @if (convTestResult(); as cr) {
                 @if (cr.side === 'input') {
                   <div class="set-box" style="gap:8px; background:var(--surface-2, #f8fafc)">
@@ -507,7 +640,7 @@
             <div class="seg" role="tablist" aria-label="Output setup sections">
               <button type="button" role="tab" [attr.aria-selected]="outputsTab() === 'fields'" [class.on]="outputsTab() === 'fields'" (click)="setOutputsTab('fields')">Fields ({{ outputs().length }})</button>
               <button type="button" role="tab" [attr.aria-selected]="outputsTab() === 'converter'" [class.on]="outputsTab() === 'converter'" (click)="setOutputsTab('converter')">
-                Output converter@if (converters().output.mode !== 'none') { · {{ converters().output.mode === 'builtin' ? 'Built-in' : 'Webhook' }} }
+                Output converter@if (converterModeLabel('output')) { · {{ converterModeLabel('output') }} }
               </button>
             </div>
           </div>
@@ -544,11 +677,13 @@
           @if (outputsTab() === 'converter') {
             <div class="set-box" style="gap:10px">
               <div class="set-title">Output sheet converter</div>
-              <div class="set-help">Transform Echo’s post-call answers into a multi-sheet or custom ERP export (such as PI Industries’ 7-sheet, 60-column report).</div>
+              <div class="set-help">Transform Echo call answers back into your target export visually in the UI, via Python / YAML / JSON script, preset, or webhook.</div>
               <div class="ra-two">
                 <label class="field"><span class="field-label">Converter mode</span>
                   <select class="select" [ngModel]="converters().output.mode" (ngModelChange)="patchConverter('output', {mode: $event})">
                     <option value="none">None (standard Echo results workbook)</option>
+                    <option value="builder">Visual builder (create layout in UI)</option>
+                    <option value="script">Script / Spec (Python, YAML, JSON)</option>
                     <option value="builtin">Built-in converter preset</option>
                     <option value="webhook">Custom webhook converter</option>
                   </select></label>
@@ -566,11 +701,116 @@
                     <input class="input mono" [ngModel]="converters().output.webhook_url" (ngModelChange)="patchConverter('output', {webhook_url: $event})" placeholder="https://erp.example.com/api/convert-output" /></label>
                 }
               </div>
-              <div style="display:flex; justify-content:flex-end">
-                <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('output')">
-                  {{ convTestBusy() ? 'Testing…' : 'Test output converter' }}
-                </button>
-              </div>
+
+              @if (converters().output.mode === 'builtin') {
+                <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center">
+                  <button type="button" class="btn btn-sm" (click)="customizePresetInBuilder('output')">Customize in Visual Builder</button>
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('output')">
+                    {{ convTestBusy() ? 'Testing…' : 'Test output converter' }}
+                  </button>
+                </div>
+              }
+
+              @if (converters().output.mode === 'builder') {
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; justify-content:space-between">
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="applyBuilderStarter('output', 'saaniya')">Starter: Saaniya AQ..BB</button>
+                    <button type="button" class="btn btn-sm" (click)="applyBuilderStarter('output', 'pi')">Starter: PI 7-Sheet</button>
+                    <button type="button" class="btn btn-sm" (click)="applyBuilderStarter('output', 'blank')">Reset</button>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="exportBuilderToScript('output', 'json')">As JSON</button>
+                    <button type="button" class="btn btn-sm" (click)="exportBuilderToScript('output', 'yaml')">As YAML</button>
+                    <button type="button" class="btn btn-sm" (click)="exportBuilderToScript('output', 'python')">Generate Python</button>
+                  </div>
+                </div>
+
+                <div class="set-box" style="gap:8px">
+                  <div style="font-weight:600; font-size:12.5px">1. Join-back &amp; fallback</div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Outcomes JSON field</span>
+                      <input class="input mono" [ngModel]="converters().output.builder.outcomes_json_field" (ngModelChange)="patchConverterBuilder('output', {outcomes_json_field: $event})" placeholder="line_outcomes_json or po_outcomes_json" /></label>
+                    <label class="field"><span class="field-label">Unanswered / skipped fallback</span>
+                      <input class="input mono" [ngModel]="converters().output.builder.unanswered_status" (ngModelChange)="patchConverterBuilder('output', {unanswered_status: $event})" placeholder="No Response / Unreachable" /></label>
+                  </div>
+                  <label class="field"><span class="field-label">Match precedence (highest → lowest, comma-separated)</span>
+                    <input class="input mono" [ngModel]="converters().output.builder.join_precedence" (ngModelChange)="patchConverterBuilder('output', {join_precedence: $event})" placeholder="_orig_row_idx, (spo_id, spo_item_id), spo_id, ALL" /></label>
+                </div>
+
+                <div class="set-box" style="gap:8px">
+                  <div style="font-weight:600; font-size:12.5px">2. Export workbook layout</div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Layout mode</span>
+                      <select class="select" [ngModel]="converters().output.builder.export_mode" (ngModelChange)="patchConverterBuilder('output', {export_mode: $event})">
+                        <option value="append_to_original">Preserve original columns + append AI columns</option>
+                        <option value="multi_sheet_views">Multi-sheet filtered report views</option>
+                      </select></label>
+                    <div style="display:flex; align-items:end; padding-bottom:6px">
+                      <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; cursor:pointer">
+                        <input type="checkbox" [ngModel]="converters().output.builder.include_kpi_dashboard" (ngModelChange)="patchConverterBuilder('output', {include_kpi_dashboard: !!$event})" />
+                        <span>Include auto-computed KPI Summary Dashboard sheet</span>
+                      </label>
+                    </div>
+                  </div>
+                  @if (converters().output.builder.export_mode === 'append_to_original') {
+                    <label class="field"><span class="field-label">Appended AI columns (comma-separated)</span>
+                      <input class="input mono" [ngModel]="converters().output.builder.append_columns" (ngModelChange)="patchConverterBuilder('output', {append_columns: $event})" /></label>
+                  } @else {
+                    <div style="display:flex; justify-content:space-between; align-items:center">
+                      <span class="field-label">Report sheets</span>
+                      <button type="button" class="btn btn-sm" (click)="addOutputSheetRule()"><app-icon name="plus" [size]="12"></app-icon> Add sheet</button>
+                    </div>
+                    @for (sh of outputSheets(); track $index; let si = $index) {
+                      <div style="display:grid; grid-template-columns:1fr 1fr 1.4fr 30px; gap:6px; align-items:center">
+                        <input class="input" [ngModel]="sh.name" (ngModelChange)="patchOutputSheetRule(si, {name: $event})" placeholder="Sheet name" />
+                        <input class="input mono" [ngModel]="sh.filter" (ngModelChange)="patchOutputSheetRule(si, {filter: $event})" placeholder="Row filter" />
+                        <input class="input mono" [ngModel]="sh.columns" (ngModelChange)="patchOutputSheetRule(si, {columns: $event})" placeholder="Columns" />
+                        <button type="button" class="btn-icon" aria-label="Remove sheet" (click)="removeOutputSheetRule(si)"><app-icon name="trash" [size]="12"></app-icon></button>
+                      </div>
+                    }
+                  }
+                </div>
+
+                <div style="display:flex; justify-content:flex-end">
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('output')">
+                    {{ convTestBusy() ? 'Testing…' : 'Test output builder' }}
+                  </button>
+                </div>
+              }
+
+              @if (converters().output.mode === 'script') {
+                <input #outConvFile type="file" accept=".py,.yaml,.yml,.json,.txt" hidden (change)="onConverterScriptUploaded('output', $event)" />
+                <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center">
+                  <div class="seg" role="group" aria-label="Output script format">
+                    <button type="button" [class.on]="converters().output.script_format === 'python'" (click)="patchConverter('output', {script_format: 'python'})">Python (.py)</button>
+                    <button type="button" [class.on]="converters().output.script_format === 'yaml'" (click)="patchConverter('output', {script_format: 'yaml'})">YAML (.yaml)</button>
+                    <button type="button" [class.on]="converters().output.script_format === 'json'" (click)="patchConverter('output', {script_format: 'json'})">JSON (.json)</button>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="outConvFile.click()"><app-icon name="upload" [size]="12"></app-icon> Upload script</button>
+                    <button type="button" class="btn btn-sm" (click)="loadScriptStarter('output', converters().output.script_format, 'saaniya')">Saaniya</button>
+                    <button type="button" class="btn btn-sm" (click)="loadScriptStarter('output', converters().output.script_format, 'pi')">PI</button>
+                    <button type="button" class="btn btn-sm" (click)="copyConverterScript('output')">Copy</button>
+                    <button type="button" class="btn btn-sm" (click)="downloadConverterScript('output')">Download</button>
+                  </div>
+                </div>
+                <textarea class="input mono" rows="10" style="font-size:12px; line-height:1.45" [ngModel]="converters().output.script_code" (ngModelChange)="patchConverter('output', {script_code: $event})" placeholder="Paste or upload Python (def convert_output), YAML, or JSON converter spec…"></textarea>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+                  <span class="set-help mono">{{ converters().output.script_filename || ('output_converter.' + (converters().output.script_format === 'python' ? 'py' : converters().output.script_format)) }} · {{ scriptLineCount('output') }} lines</span>
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('output')">
+                    {{ convTestBusy() ? 'Validating…' : 'Validate & test script' }}
+                  </button>
+                </div>
+              }
+
+              @if (converters().output.mode === 'none' || converters().output.mode === 'webhook') {
+                <div style="display:flex; justify-content:flex-end">
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('output')">
+                    {{ convTestBusy() ? 'Testing…' : 'Test output converter' }}
+                  </button>
+                </div>
+              }
+
               @if (convTestResult(); as cr) {
                 @if (cr.side === 'output') {
                   <div class="set-box" style="gap:8px; background:var(--surface-2, #f8fafc)">

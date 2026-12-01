@@ -116,10 +116,46 @@ interface DataEnrichmentConfig {
   fanout_fields: string[];
   sample_lookup_value: string;
 }
+interface ClassifyRule {
+  column: string;
+  op: 'equals' | 'contains' | 'not_in' | 'lt_today' | 'within_days';
+  value: string;
+  set_flow: string;
+}
+interface OutputSheetRule {
+  name: string;
+  filter: string;
+  columns: string;
+}
+interface ConverterBuilderConfig {
+  skip_column: string;
+  skip_values: string;
+  classify_rules: ClassifyRule[];
+  cardinality: '1:1' | 'N:1' | '1:N';
+  group_by: string;
+  sort_by: string;
+  max_items_per_call: number;
+  overflow: 'split' | 'bulk_flag';
+  bulk_threshold: number;
+  phonetic_columns: string;
+  prompt_template: string;
+  preserve_orig_row_idx: boolean;
+  outcomes_json_field: string;
+  join_precedence: string;
+  unanswered_status: string;
+  export_mode: 'append_to_original' | 'multi_sheet_views';
+  append_columns: string;
+  sheets: OutputSheetRule[];
+  include_kpi_dashboard: boolean;
+}
 interface SheetConverterConfig {
-  mode: 'none' | 'builtin' | 'webhook';
+  mode: 'none' | 'builder' | 'script' | 'builtin' | 'webhook';
   preset: string;
   webhook_url: string;
+  script_format: 'python' | 'yaml' | 'json';
+  script_code: string;
+  script_filename: string;
+  builder: ConverterBuilderConfig;
 }
 interface AgentConvertersConfig {
   input: SheetConverterConfig;
@@ -167,9 +203,141 @@ const blankEnrichment = (): DataEnrichmentConfig => ({
   fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
   sample_lookup_value: 'SUP-10482',
 });
+const blankConverterBuilder = (side: 'input' | 'output' = 'input'): ConverterBuilderConfig => ({
+  skip_column: side === 'input' ? 'status' : '',
+  skip_values: side === 'input' ? 'CLOSED, CANCELLED' : '',
+  classify_rules: side === 'input' ? [{ column: 'due_date', op: 'lt_today', value: '0', set_flow: 'overdue_followup' }] : [],
+  cardinality: 'N:1',
+  group_by: 'supplier_code',
+  sort_by: 'due_date',
+  max_items_per_call: 8,
+  overflow: 'split',
+  bulk_threshold: 10,
+  phonetic_columns: 'po_number',
+  prompt_template: '{{index}}. PO {{po_number}} | {{item}} | Qty {{pending_qty}}',
+  preserve_orig_row_idx: true,
+  outcomes_json_field: 'line_outcomes_json',
+  join_precedence: '_orig_row_idx, (po_number, po_item), ALL',
+  unanswered_status: 'No Response / Unreachable',
+  export_mode: 'append_to_original',
+  append_columns: 'AI_Call_Status, AI_Outcome, AI_Confirmed_Date, AI_Remarks, AI_Dial_Attempts',
+  sheets: [
+    { name: 'All Results', filter: '*', columns: 'supplier_code, supplier_name, po_number, call_status, committed_schedule' },
+    { name: 'Escalations', filter: 'escalate_to != none', columns: 'supplier_code, po_number, escalate_to, agent_remarks' },
+  ],
+  include_kpi_dashboard: true,
+});
+const starterBuilderFor = (side: 'input' | 'output', kind: 'saaniya' | 'pi' | 'blank'): ConverterBuilderConfig => {
+  const b = blankConverterBuilder(side);
+  if (kind === 'saaniya') {
+    return {
+      ...b,
+      skip_column: 'PO_Item_Status_Value',
+      skip_values: 'PICKUP_DONE, CANCELLED, CANCELED, CLOSED, DELIVERED, SHORT_CLOSED',
+      classify_rules: [
+        { column: 'Supp_portal_status', op: 'equals', value: 'No Action', set_flow: 'ACCEPTANCE' },
+        { column: 'final_cdd', op: 'within_days', value: '15', set_flow: 'CDD_15_DAY_FOLLOWUP' },
+        { column: 'Supplier_PO_Date', op: 'lt_today', value: '-7', set_flow: 'LEAD_TIME_CALLING' },
+      ],
+      cardinality: 'N:1',
+      group_by: 'call_type, supplier_id',
+      sort_by: 'final_cdd',
+      max_items_per_call: 20,
+      overflow: 'bulk_flag',
+      bulk_threshold: 10,
+      phonetic_columns: 'spo_id',
+      prompt_template: 'PO {{spo_id}}: {{MSN_Description}} | Target {{target_pickup_date}} | CDD {{final_cdd}}',
+      outcomes_json_field: 'po_outcomes_json',
+      join_precedence: '(spo_id, spo_item_id), spo_id, ALL',
+      unanswered_status: 'No Response / Unreachable',
+      export_mode: 'append_to_original',
+      append_columns: 'AI_Call_Type, AI_Case_Subtype, AI_Call_Status, AI_PO_Status, AI_Confirmed_Schedule, AI_Reason_Or_Blocker, AI_Followup_Needed, AI_Followup_Date, AI_Call_Summary, AI_Call_Batch_ID, AI_Dial_Attempts, AI_Call_Date',
+      include_kpi_dashboard: true,
+    };
+  }
+  if (kind === 'pi') {
+    return {
+      ...b,
+      skip_column: 'Pending Quantity',
+      skip_values: '0',
+      classify_rules: [
+        { column: 'Artwork Status', op: 'not_in', value: 'approved, na, blank', set_flow: 'artwork_hold' },
+        { column: 'Committed Date', op: 'lt_today', value: '0', set_flow: 'dispatch_confirm' },
+        { column: 'Committed Date', op: 'within_days', value: '1', set_flow: 'followup' },
+      ],
+      cardinality: 'N:1',
+      group_by: 'supplier_code',
+      sort_by: 'flow_priority, due_date',
+      max_items_per_call: 8,
+      overflow: 'split',
+      bulk_threshold: 8,
+      phonetic_columns: 'po_number',
+      prompt_template: '{{index}}. PO {{po_number}} / Item {{po_item}} | {{material_description}} | Pending {{pending_qty}} {{unit}} | Flow: {{derived_flow}}',
+      outcomes_json_field: 'line_outcomes_json',
+      join_precedence: 'orig_row_idx, (po_number, po_item)',
+      unanswered_status: 'not_covered',
+      export_mode: 'multi_sheet_views',
+      sheets: [
+        { name: 'Summary', filter: 'kpi_rollup', columns: 'reachability, pickup_rate, schedule_confirmed' },
+        { name: 'Call Report', filter: '*', columns: 'all_60_sow_columns' },
+        { name: 'Escalations', filter: 'escalation_team != None', columns: 'supplier_code, po_number, po_item, escalation_team, delay_reason' },
+        { name: 'Dispatch Details', filter: 'line_status in dispatched,dispatched_short', columns: 'po_number, dispatched_qty, dispatch_date, lr_invoice_no, vehicle_no' },
+        { name: 'Quality Issues', filter: 'line_status in quality_hold,batch_rejected,quality_issue_no_date', columns: 'po_number, affected_qty, defect_type, batch_lot_ref, replacement_date' },
+        { name: 'Not Covered', filter: 'line_status in not_discussed,not_covered', columns: 'supplier_code, po_number, call_status, status_reason' },
+      ],
+      include_kpi_dashboard: true,
+    };
+  }
+  return b;
+};
+const toYamlStr = (v: any, indent = 0): string => {
+  const pad = '  '.repeat(indent);
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'boolean' || typeof v === 'number') return String(v);
+  if (typeof v === 'string') {
+    if (v === '') return '""';
+    return /[:#\n\r"{}[\],&*!|>'%@`]|^\s|\s$|^(true|false|null|yes|no)$/i.test(v) ? JSON.stringify(v) : v;
+  }
+  if (Array.isArray(v)) {
+    if (!v.length) return '[]';
+    return v
+      .map((item) => {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const entries = Object.entries(item);
+          if (!entries.length) return `${pad}- {}`;
+          const [firstK, firstV] = entries[0];
+          const head = `${pad}- ${firstK}: ${typeof firstV === 'object' && firstV !== null ? '\n' + toYamlStr(firstV, indent + 2) : toYamlStr(firstV, 0)}`;
+          const tail = entries.slice(1).map(([k, x]) => (typeof x === 'object' && x !== null ? `${pad}  ${k}:\n${toYamlStr(x, indent + 2)}` : `${pad}  ${k}: ${toYamlStr(x, 0)}`));
+          return [head, ...tail].join('\n');
+        }
+        return `${pad}- ${toYamlStr(item, 0)}`;
+      })
+      .join('\n');
+  }
+  const entries = Object.entries(v);
+  if (!entries.length) return '{}';
+  return entries
+    .map(([k, x]) => {
+      if (x && typeof x === 'object') {
+        const empty = Array.isArray(x) ? x.length === 0 : Object.keys(x).length === 0;
+        return empty ? `${pad}${k}: ${Array.isArray(x) ? '[]' : '{}'}` : `${pad}${k}:\n${toYamlStr(x, indent + 1)}`;
+      }
+      return `${pad}${k}: ${toYamlStr(x, 0)}`;
+    })
+    .join('\n');
+};
+const blankConverterSide = (side: 'input' | 'output'): SheetConverterConfig => ({
+  mode: 'none',
+  preset: '',
+  webhook_url: '',
+  script_format: 'python',
+  script_code: '',
+  script_filename: '',
+  builder: blankConverterBuilder(side),
+});
 const blankConverters = (): AgentConvertersConfig => ({
-  input: { mode: 'none', preset: '', webhook_url: '' },
-  output: { mode: 'none', preset: '', webhook_url: '' },
+  input: blankConverterSide('input'),
+  output: blankConverterSide('output'),
 });
 const blankRules = (): Rules => ({
   retry: { tries: 3, retries: 2, mode: 'static', gap_minutes: 60, on: ['no_answer', 'busy', 'unreachable', 'network_error', 'call_dropped', 'no_reply', 'voicemail', 'caller_hung_up'], answer_field: '', answer_values: [] },
@@ -902,12 +1070,229 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   patchConverter(side: 'input' | 'output', c: Partial<SheetConverterConfig>): void {
     this.rules.update((r) => {
       const prev = r.converters || blankConverters();
-      const merged = { ...prev[side], ...c };
+      const base = { ...blankConverterSide(side), ...(prev[side] || {}) };
+      const merged: SheetConverterConfig = { ...base, ...c };
       if (merged.mode === 'builtin' && !merged.preset) {
         merged.preset = side === 'input' ? this.INPUT_CONVERTER_PRESETS[0].key : this.OUTPUT_CONVERTER_PRESETS[0].key;
       }
+      if (merged.mode === 'script' && !String(merged.script_code || '').trim()) {
+        merged.script_code = this.buildScriptFromConfig(side, merged.script_format || 'python', merged.builder || blankConverterBuilder(side));
+      }
       return { ...r, converters: { ...prev, [side]: merged } };
     });
+  }
+  patchConverterBuilder(side: 'input' | 'output', patchCfg: Partial<ConverterBuilderConfig>): void {
+    const cur = (this.converters()[side] || blankConverterSide(side)).builder || blankConverterBuilder(side);
+    this.patchConverter(side, { builder: { ...cur, ...patchCfg } });
+  }
+  classifyRules(): ClassifyRule[] {
+    return this.converters().input.builder?.classify_rules || [];
+  }
+  addClassifyRule(): void {
+    this.patchConverterBuilder('input', {
+      classify_rules: [...this.classifyRules(), { column: '', op: 'equals', value: '', set_flow: 'followup' }],
+    });
+  }
+  patchClassifyRule(i: number, c: Partial<ClassifyRule>): void {
+    this.patchConverterBuilder('input', {
+      classify_rules: this.classifyRules().map((r, idx) => (idx === i ? { ...r, ...c } : r)),
+    });
+  }
+  removeClassifyRule(i: number): void {
+    this.patchConverterBuilder('input', {
+      classify_rules: this.classifyRules().filter((_, idx) => idx !== i),
+    });
+  }
+  outputSheets(): OutputSheetRule[] {
+    return this.converters().output.builder?.sheets || [];
+  }
+  addOutputSheetRule(): void {
+    this.patchConverterBuilder('output', {
+      sheets: [...this.outputSheets(), { name: 'Custom Sheet', filter: '*', columns: 'supplier_code, po_number, status' }],
+    });
+  }
+  patchOutputSheetRule(i: number, c: Partial<OutputSheetRule>): void {
+    this.patchConverterBuilder('output', {
+      sheets: this.outputSheets().map((s, idx) => (idx === i ? { ...s, ...c } : s)),
+    });
+  }
+  removeOutputSheetRule(i: number): void {
+    this.patchConverterBuilder('output', {
+      sheets: this.outputSheets().filter((_, idx) => idx !== i),
+    });
+  }
+  applyBuilderStarter(side: 'input' | 'output', kind: 'saaniya' | 'pi' | 'blank'): void {
+    this.convTestResult.set(null);
+    this.patchConverter(side, { mode: 'builder', builder: starterBuilderFor(side, kind) });
+    this.say(kind === 'blank' ? 'Reset converter builder' : `Loaded ${kind === 'saaniya' ? 'Saaniya OMT' : 'PI Industries'} ${side} converter rules`);
+  }
+  customizePresetInBuilder(side: 'input' | 'output'): void {
+    const preset = this.converters()[side]?.preset || '';
+    const kind: 'saaniya' | 'pi' | 'blank' = /saaniya/.test(preset) ? 'saaniya' : /pi_/.test(preset) ? 'pi' : 'blank';
+    this.applyBuilderStarter(side, kind);
+  }
+  private converterSpecObj(side: 'input' | 'output', b: ConverterBuilderConfig): Record<string, any> {
+    const splitCsv = (s: string) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (side === 'input') {
+      return {
+        version: 'converter_spec_v1',
+        side: 'input',
+        agent_key: this.key,
+        ingest: { preserve_orig_row_idx: !!b.preserve_orig_row_idx },
+        filter: { skip_column: b.skip_column, skip_values: splitCsv(b.skip_values) },
+        classify_rules: b.classify_rules || [],
+        grouping: {
+          cardinality: b.cardinality,
+          group_by: splitCsv(b.group_by),
+          sort_by: splitCsv(b.sort_by),
+          max_items_per_call: Number(b.max_items_per_call) || 8,
+          overflow: b.overflow,
+          bulk_threshold: Number(b.bulk_threshold) || 10,
+        },
+        prompt: {
+          phonetic_columns: splitCsv(b.phonetic_columns),
+          line_template: b.prompt_template,
+        },
+      };
+    }
+    return {
+      version: 'converter_spec_v1',
+      side: 'output',
+      agent_key: this.key,
+      outcomes_json_field: b.outcomes_json_field,
+      join_precedence: splitCsv(b.join_precedence),
+      unanswered_default_status: b.unanswered_status,
+      export_mode: b.export_mode,
+      append_columns: b.export_mode === 'append_to_original' ? splitCsv(b.append_columns) : [],
+      sheets: b.export_mode === 'multi_sheet_views' ? (b.sheets || []).map((s) => ({ ...s, columns: splitCsv(s.columns) })) : [],
+      include_kpi_dashboard: !!b.include_kpi_dashboard,
+    };
+  }
+  private buildScriptFromConfig(side: 'input' | 'output', format: 'python' | 'yaml' | 'json', b: ConverterBuilderConfig): string {
+    const spec = this.converterSpecObj(side, b);
+    if (format === 'json') return JSON.stringify(spec, null, 2);
+    if (format === 'yaml') return toYamlStr(spec);
+    const specJson = JSON.stringify(spec, null, 2).replace(/true/g, 'True').replace(/false/g, 'False').replace(/null/g, 'None');
+    if (side === 'input') {
+      return [
+        '# Echo Input Converter (Python 3)',
+        'from collections import OrderedDict',
+        '',
+        `CONVERTER_SPEC = ${specJson}`,
+        '',
+        'def convert_input(rows, campaign_date=None):',
+        '    skip_col = CONVERTER_SPEC["filter"]["skip_column"]',
+        '    skip_vals = {v.lower() for v in CONVERTER_SPEC["filter"]["skip_values"]}',
+        '    group_keys = CONVERTER_SPEC["grouping"]["group_by"] or ["supplier_code"]',
+        '    max_items = CONVERTER_SPEC["grouping"]["max_items_per_call"] or 8',
+        '    overflow = CONVERTER_SPEC["grouping"]["overflow"]',
+        '    buckets = OrderedDict()',
+        '    for idx, row in enumerate(rows, start=1):',
+        '        row = dict(row)',
+        '        row["_orig_row_idx"] = idx',
+        '        if skip_col and str(row.get(skip_col, "")).strip().lower() in skip_vals:',
+        '            continue',
+        '        gkey = tuple(str(row.get(k, "")).strip() for k in group_keys)',
+        '        buckets.setdefault(gkey, []).append(row)',
+        '    calls = []',
+        '    for gkey, items in buckets.items():',
+        '        chunks = [items] if overflow == "bulk_flag" else [items[i:i+max_items] for i in range(0, len(items), max_items)]',
+        '        for seq, chunk in enumerate(chunks, start=1):',
+        '            calls.append({',
+        '                "call_batch_id": f"{"_".join(gkey)}_{seq}",',
+        '                "items_count": len(chunk),',
+        '                "is_bulk": len(chunk) > CONVERTER_SPEC["grouping"]["bulk_threshold"],',
+        '                "orig_row_indices": [r["_orig_row_idx"] for r in chunk],',
+        '            })',
+        '    return calls',
+      ].join('\n');
+    }
+    return [
+      '# Echo Output Converter (Python 3)',
+      'import json',
+      '',
+      `CONVERTER_SPEC = ${specJson}`,
+      '',
+      'def convert_output(source_rows, call_results):',
+      '    out_field = CONVERTER_SPEC["outcomes_json_field"]',
+      '    by_row = {}',
+      '    for call in call_results:',
+      '        items = call.get(out_field) or []',
+      '        if isinstance(items, str):',
+      '            try:',
+      '                items = json.loads(items)',
+      '            except Exception:',
+      '                items = []',
+      '        for entry in items:',
+      '            if "orig_row_idx" in entry:',
+      '                by_row[entry["orig_row_idx"]] = entry',
+      '    enriched = []',
+      '    for idx, src in enumerate(source_rows, start=1):',
+      '        row = dict(src)',
+      '        hit = by_row.get(idx, {})',
+      '        row["AI_Call_Status"] = hit.get("po_status") or hit.get("dispatch_status") or CONVERTER_SPEC["unanswered_default_status"]',
+      '        enriched.append(row)',
+      '    return {"rows": enriched, "include_kpi_dashboard": CONVERTER_SPEC["include_kpi_dashboard"]}',
+    ].join('\n');
+  }
+  exportBuilderToScript(side: 'input' | 'output', format: 'python' | 'yaml' | 'json'): void {
+    const ext = format === 'python' ? 'py' : format;
+    const b = (this.converters()[side] || blankConverterSide(side)).builder || blankConverterBuilder(side);
+    const code = this.buildScriptFromConfig(side, format, b);
+    this.convTestResult.set(null);
+    this.patchConverter(side, { mode: 'script', script_format: format, script_code: code, script_filename: `${this.key || 'agent'}_${side}_converter.${ext}` });
+    this.say(`Generated ${format.toUpperCase()} converter from visual builder`);
+  }
+  loadScriptStarter(side: 'input' | 'output', format: 'python' | 'yaml' | 'json', kind: 'blank' | 'pi' | 'saaniya' = 'blank'): void {
+    const ext = format === 'python' ? 'py' : format;
+    const code = this.buildScriptFromConfig(side, format, starterBuilderFor(side, kind));
+    this.convTestResult.set(null);
+    this.patchConverter(side, { mode: 'script', script_format: format, script_code: code, script_filename: `${side}_converter_${kind}.${ext}` });
+  }
+  async onConverterScriptUploaded(side: 'input' | 'output', ev: Event): Promise<void> {
+    const el = ev.target as HTMLInputElement;
+    const file = el?.files?.[0];
+    if (el) el.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lower = file.name.toLowerCase();
+      const fmt: 'python' | 'yaml' | 'json' = lower.endsWith('.py') ? 'python' : lower.endsWith('.json') ? 'json' : 'yaml';
+      this.convTestResult.set(null);
+      this.patchConverter(side, { mode: 'script', script_format: fmt, script_code: text, script_filename: file.name });
+      this.say(`Loaded ${file.name} (${fmt.toUpperCase()})`);
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not read converter file');
+    }
+  }
+  copyConverterScript(side: 'input' | 'output'): void {
+    const code = this.converters()[side]?.script_code || '';
+    if (!code) return;
+    copyText(code);
+    this.say('Copied converter script to clipboard');
+  }
+  downloadConverterScript(side: 'input' | 'output'): void {
+    const cfg = this.converters()[side] || blankConverterSide(side);
+    const fmt = cfg.script_format || 'python';
+    const ext = fmt === 'python' ? 'py' : fmt;
+    const name = cfg.script_filename || `${this.key || 'agent'}_${side}_converter.${ext}`;
+    const blob = new Blob([cfg.script_code || ''], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
+  }
+  scriptLineCount(side: 'input' | 'output'): number {
+    const s = this.converters()[side]?.script_code || '';
+    return s ? s.split(/\r?\n/).length : 0;
+  }
+  converterModeLabel(side: 'input' | 'output'): string {
+    const cfg = this.converters()[side];
+    if (!cfg || cfg.mode === 'none') return '';
+    if (cfg.mode === 'builder') return 'Visual';
+    if (cfg.mode === 'script') return (cfg.script_format || 'python').toUpperCase();
+    if (cfg.mode === 'builtin') return 'Preset';
+    return 'Webhook';
   }
   async runConverterTest(side: 'input' | 'output'): Promise<void> {
     if (this.convTestBusy()) return;
@@ -1051,8 +1436,16 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
         data_enrichment: a.data_enrichment ? { ...br.data_enrichment, ...structuredClone(a.data_enrichment) } : br.data_enrichment,
         converters: a.converters
           ? {
-              input: { ...br.converters.input, ...(structuredClone(a.converters.input) || {}) },
-              output: { ...br.converters.output, ...(structuredClone(a.converters.output) || {}) },
+              input: {
+                ...br.converters.input,
+                ...(structuredClone(a.converters.input) || {}),
+                builder: { ...blankConverterBuilder('input'), ...(structuredClone(a.converters.input?.builder) || {}) },
+              },
+              output: {
+                ...br.converters.output,
+                ...(structuredClone(a.converters.output) || {}),
+                builder: { ...blankConverterBuilder('output'), ...(structuredClone(a.converters.output?.builder) || {}) },
+              },
             }
           : br.converters,
       });

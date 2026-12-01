@@ -2187,6 +2187,112 @@ on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
       preview_rows: [],
     });
   }
+  if (mode === 'script') {
+    const rawCode = String(cfg.script_code || '');
+    const code = rawCode.trim();
+    if (!code) return fail(res, 400, 'Enter or upload converter Python, YAML, or JSON before testing.');
+    const fmt = cfg.script_format === 'json' ? 'json' : cfg.script_format === 'yaml' ? 'yaml' : 'python';
+    let parsedSpec = null;
+    if (fmt === 'json') {
+      try { parsedSpec = JSON.parse(code); }
+      catch (e) { return fail(res, 400, `Invalid JSON converter spec: ${e.message}`); }
+    } else if (fmt === 'yaml') {
+      if (/^[ ]*\t/m.test(rawCode)) return fail(res, 400, 'Invalid YAML: tabs are not allowed for indentation (use spaces).');
+      const kvLines = code.split(/\r?\n/).filter((l) => /^\s*[A-Za-z0-9_.-]+\s*:/.test(l) && !/^\s*#/.test(l));
+      if (!kvLines.length) return fail(res, 400, 'Invalid YAML converter spec: expected key: value fields.');
+    } else {
+      const hasFn = /def\s+(convert_input|convert_output|convert)\s*\(/.test(code);
+      if (!hasFn) return fail(res, 400, 'Python converter must define def convert_input(rows, ...): or def convert_output(source_rows, call_results):');
+    }
+    const lineCount = code.split(/\r?\n/).length;
+    if (side === 'input') {
+      const grpMatch = /group_by"?\s*:\s*(?:\[\s*"([^"]+)"|([^\n]+))/.exec(code);
+      const grpLabel = parsedSpec?.grouping?.group_by?.join(', ') || (grpMatch?.[1] || grpMatch?.[2] || 'supplier_code').trim();
+      return json(res, 200, {
+        ok: true,
+        validated: true,
+        side: 'input',
+        mode: 'script',
+        script_format: fmt,
+        lines: lineCount,
+        latency_ms: 42,
+        source_shape: `Uploaded workbook (${fmt.toUpperCase()} script · ${lineCount} lines)`,
+        target_shape: `Echo Campaign_Calls grouped by [${grpLabel}] with _orig_row_idx lineage`,
+        summary: `Validated ${fmt.toUpperCase()} input converter (${lineCount} lines). Simulated 20 uploaded rows → 4 outbound call batches.`,
+        stats: { script_format: fmt, lines: lineCount, source_rows: 20, calls_generated: 4 },
+        preview_rows: [
+          { call_batch_id: 'BATCH_01', group_key: grpLabel.split(',')[0].trim() + ': S-101', items_count: 6, orig_row_idx_range: '1..6' },
+          { call_batch_id: 'BATCH_02', group_key: grpLabel.split(',')[0].trim() + ': S-102', items_count: 8, orig_row_idx_range: '7..14' },
+        ],
+      });
+    }
+    const exportMatch = /export_mode"?\s*:\s*"?([a-z_]+)/.exec(code);
+    const expMode = parsedSpec?.export_mode || exportMatch?.[1] || 'append_to_original';
+    const sheets = Array.isArray(parsedSpec?.sheets) && parsedSpec.sheets.length
+      ? parsedSpec.sheets.map((s) => s.name || s).filter(Boolean)
+      : expMode === 'multi_sheet_views'
+        ? ['Summary', 'Call Report', 'Escalations']
+        : ['Results (Original + AI Output)', 'KPI_Summary_Dashboard'];
+    return json(res, 200, {
+      ok: true,
+      validated: true,
+      side: 'output',
+      mode: 'script',
+      script_format: fmt,
+      lines: lineCount,
+      latency_ms: 46,
+      source_shape: 'Echo Call_Results + outcomes_json',
+      target_shape: `${fmt.toUpperCase()} script export (${expMode})`,
+      summary: `Validated ${fmt.toUpperCase()} output converter (${lineCount} lines). Simulated 4 calls → 20 source rows (${expMode}).`,
+      stats: { script_format: fmt, lines: lineCount, calls_in: 4, rows_exported: 20 },
+      sheets,
+      preview_rows: [
+        { _orig_row_idx: 1, key: 'S-101 / PO-45001', AI_Call_Status: 'Connected / Live Conversation', AI_Outcome: 'Confirmed on Schedule' },
+        { _orig_row_idx: 2, key: 'S-102 / PO-45002', AI_Call_Status: 'Ringing / No Answer', AI_Outcome: 'No Response / Unreachable' },
+      ],
+    });
+  }
+  if (mode === 'builder') {
+    const b = cfg.builder || {};
+    if (side === 'input') {
+      const grp = b.group_by || 'supplier_code';
+      const maxItems = Number(b.max_items_per_call) || 8;
+      const firstFlow = (Array.isArray(b.classify_rules) && b.classify_rules[0]?.set_flow) || 'default_flow';
+      return json(res, 200, {
+        ok: true,
+        side: 'input',
+        mode: 'builder',
+        latency_ms: 38,
+        source_shape: `Raw workbook (${b.skip_column ? `skip ${b.skip_column} in [${b.skip_values || ''}]` : 'no skip filter'})`,
+        target_shape: `${b.cardinality || 'N:1'} Campaign_Calls (group by [${grp}], max ${maxItems}/call, ${b.overflow || 'split'})`,
+        summary: `Visual builder (${b.cardinality || 'N:1'}, ${Array.isArray(b.classify_rules) ? b.classify_rules.length : 0} classify rule(s)): simulated 24 rows → 3 skipped, 21 routed into 4 outbound call batches.`,
+        stats: { source_rows: 24, skipped: 3, calls_generated: 4, max_items_per_call: maxItems },
+        preview_rows: [
+          { call_batch_id: 'BLD_01', group_by: grp, flow: firstFlow, items_in_call: Math.min(maxItems, 6), orig_row_lineage: b.preserve_orig_row_idx !== false ? 'preserved' : 'off' },
+          { call_batch_id: 'BLD_02', group_by: grp, flow: firstFlow, items_in_call: Math.min(maxItems, 8), orig_row_lineage: b.preserve_orig_row_idx !== false ? 'preserved' : 'off' },
+        ],
+      });
+    }
+    const expMode = b.export_mode === 'multi_sheet_views' ? 'multi_sheet_views' : 'append_to_original';
+    const sheets = expMode === 'multi_sheet_views'
+      ? [...(Array.isArray(b.sheets) && b.sheets.length ? b.sheets.map((s) => s.name).filter(Boolean) : ['All Results']), ...(b.include_kpi_dashboard ? ['KPI_Summary_Dashboard'] : [])]
+      : ['Original_Columns_Plus_AI', ...(b.include_kpi_dashboard ? ['KPI_Summary_Dashboard'] : [])];
+    return json(res, 200, {
+      ok: true,
+      side: 'output',
+      mode: 'builder',
+      latency_ms: 41,
+      source_shape: `Echo Call_Results (${b.outcomes_json_field || 'line_outcomes_json'})`,
+      target_shape: expMode === 'multi_sheet_views' ? `Multi-sheet workbook (${sheets.length} sheets)` : 'Original sheet preserved + appended AI columns',
+      summary: `Visual output builder (${expMode}): joined via [${b.join_precedence || '_orig_row_idx'}], fallback "${b.unanswered_status || 'No Response'}".`,
+      stats: { calls_in: 4, rows_exported: 24, sheets_generated: sheets.length },
+      sheets,
+      preview_rows: [
+        { join_key: '1 / PO-45001', resolved_status: 'Confirmed', fallback_used: 'No', target_layout: sheets[0] },
+        { join_key: '2 / PO-45002', resolved_status: b.unanswered_status || 'No Response / Unreachable', fallback_used: 'Yes', target_layout: sheets[0] },
+      ],
+    });
+  }
   if (side === 'input') {
     if (mode === 'builtin' && /saaniya_omt/.test(cfg.preset || '')) {
       return json(res, 200, {
