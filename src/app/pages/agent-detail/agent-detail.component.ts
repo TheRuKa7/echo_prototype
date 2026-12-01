@@ -104,6 +104,27 @@ interface WhatsappConfig {
   delay_seconds: number;
   triggers: WhatsappTrigger[];
 }
+interface DataEnrichmentConfig {
+  enabled: boolean;
+  mode: 'single' | 'fanout';
+  lookup_key: string;
+  webhook_url: string;
+  method: 'POST' | 'GET';
+  auth_header: string;
+  common_fields: string[];
+  fanout_field: string;
+  fanout_fields: string[];
+  sample_lookup_value: string;
+}
+interface SheetConverterConfig {
+  mode: 'none' | 'builtin' | 'webhook';
+  preset: string;
+  webhook_url: string;
+}
+interface AgentConvertersConfig {
+  input: SheetConverterConfig;
+  output: SheetConverterConfig;
+}
 interface Rules {
   retry: { tries: number; retries?: number; mode?: WaitMode; gap_minutes: number; on: string[]; answer_field: string; answer_values: string[] };
   sync_target: { type: string; url: string };
@@ -117,6 +138,8 @@ interface Rules {
   goal_config: GoalConfig;
   engine: Engine;
   whatsapp: WhatsappConfig;
+  data_enrichment: DataEnrichmentConfig;
+  converters: AgentConvertersConfig;
 }
 const blankPlan = (): InputPlan => ({ mode: 'row', group_by: '', call_columns: [], row_columns: [], order_by: '', order_dir: 'asc', max_rows: 8, overflow: 'split', answers_key: '', remember: true });
 const blankWhatsapp = (): WhatsappConfig => ({
@@ -132,6 +155,22 @@ const blankWhatsapp = (): WhatsappConfig => ({
     { id: 'wa_missed', when: 'not_reached', label: 'No answer / unreachable', enabled: false, template_name: 'pi_missed_call_followup_v1', body: 'Namaste {{supplier_name}}, we tried calling you regarding pending packaging PO dispatch schedule. Please reply with your dispatch plan.' },
   ],
 });
+const blankEnrichment = (): DataEnrichmentConfig => ({
+  enabled: false,
+  mode: 'single',
+  lookup_key: 'supplier_id',
+  webhook_url: '',
+  method: 'POST',
+  auth_header: '',
+  common_fields: ['phone_number', 'supplier_name', 'email'],
+  fanout_field: 'spocs',
+  fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
+  sample_lookup_value: 'SUP-10482',
+});
+const blankConverters = (): AgentConvertersConfig => ({
+  input: { mode: 'none', preset: '', webhook_url: '' },
+  output: { mode: 'none', preset: '', webhook_url: '' },
+});
 const blankRules = (): Rules => ({
   retry: { tries: 3, retries: 2, mode: 'static', gap_minutes: 60, on: ['no_answer', 'busy', 'unreachable', 'network_error', 'call_dropped', 'no_reply', 'voicemail', 'caller_hung_up'], answer_field: '', answer_values: [] },
   sync_target: { type: 'none', url: '' },
@@ -145,6 +184,8 @@ const blankRules = (): Rules => ({
   goal_config: defaultGoalConfigFromOutputs([]),
   engine: { preset: 'natural', mode: 's2s', s2s: '', stt: '', llm: '', tts: '' },
   whatsapp: blankWhatsapp(),
+  data_enrichment: blankEnrichment(),
+  converters: blankConverters(),
 });
 const blankLookup = () => ({
   name: '', when: 'before', url: '', send: [] as string[], returns: '',
@@ -658,6 +699,234 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.selectNode('outputs');
     this.editingField.set({ kind: 'output', index: -1, field: blankOutput(type), isNew: true });
   }
+
+  // ── Sheet auto-detection, pre-call webhook enrichment & I/O converters ─────
+  inputsTab = signal<'fields' | 'enrichment' | 'converter'>('fields');
+  outputsTab = signal<'fields' | 'converter'>('fields');
+  sheetInferBusy = signal(false);
+  sheetInferMsg = signal('');
+  enrichTestBusy = signal(false);
+  enrichTestResult = signal<any>(null);
+  convTestBusy = signal(false);
+  convTestResult = signal<any>(null);
+
+  readonly INPUT_CONVERTER_PRESETS = [
+    { key: 'pi_open_lines_to_single_row', label: 'PI Industries: Open PO Lines -> Single-Row-Single-Call (8 lines/call)' },
+  ];
+  readonly OUTPUT_CONVERTER_PRESETS = [
+    { key: 'pi_call_results_to_7sheet', label: 'PI Industries: Call Results -> 7-Sheet 60-Col Report' },
+  ];
+
+  setInputsTab(t: 'fields' | 'enrichment' | 'converter'): void {
+    this.inputsTab.set(t);
+    this.sheetInferMsg.set('');
+    if (t !== 'converter') this.convTestResult.set(null);
+    if (t !== 'enrichment') this.enrichTestResult.set(null);
+  }
+  setOutputsTab(t: 'fields' | 'converter'): void {
+    this.outputsTab.set(t);
+    this.sheetInferMsg.set('');
+    if (t !== 'converter') this.convTestResult.set(null);
+  }
+  async onInputSheetPicked(ev: Event): Promise<void> {
+    const el = ev.target as HTMLInputElement;
+    const file = el?.files?.[0];
+    if (el) el.value = '';
+    if (!file || this.sheetInferBusy()) return;
+    this.sheetInferBusy.set(true); this.sheetInferMsg.set(''); this.error.set('');
+    try {
+      const r = await this.api.inferAgentSheet(this.key, file, 'input');
+      const cols: any[] = Array.isArray(r.columns) ? r.columns : [];
+      const cur = [...this.inputs()];
+      const existing = new Set(cur.map((v) => v.key));
+      let added = 0; let updated = 0;
+      for (const c of cols) {
+        if (!c.key) continue;
+        if (existing.has(c.key)) {
+          const idx = cur.findIndex((v) => v.key === c.key);
+          if (idx >= 0 && !cur[idx].sample && c.sample) {
+            cur[idx] = { ...cur[idx], sample: c.sample };
+            updated += 1;
+          }
+        } else {
+          cur.push({
+            key: c.key,
+            sample: c.sample || '',
+            type: c.type || 'string',
+            transform: c.transform || '',
+            share_on_call: true,
+            allow_empty: !!c.allow_empty,
+          });
+          existing.add(c.key);
+          added += 1;
+        }
+      }
+      this.inputs.set(cur);
+      if (!this.settings().primary_id_key && cols.length) {
+        const idCol = cols.find((c) => /supplier_code|vendor_code|plant_id|batch_id|primary|_id$|^id$/.test(c.key)) || cols.find((c) => c.type !== 'phone');
+        if (idCol) this.patchSettings({ primary_id_key: idCol.key });
+      }
+      const msg = `Picked up ${cols.length} column${cols.length === 1 ? '' : 's'} from ${r.file} (${added} added${updated ? `, ${updated} updated` : ''}) across ${r.row_count ?? 0} row(s).`;
+      this.sheetInferMsg.set(msg);
+      this.say(`Imported ${cols.length} columns from ${r.file}`);
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not read uploaded sheet');
+    } finally {
+      this.sheetInferBusy.set(false);
+    }
+  }
+  async onOutputSheetPicked(ev: Event): Promise<void> {
+    const el = ev.target as HTMLInputElement;
+    const file = el?.files?.[0];
+    if (el) el.value = '';
+    if (!file || this.sheetInferBusy()) return;
+    this.sheetInferBusy.set(true); this.sheetInferMsg.set(''); this.error.set('');
+    try {
+      const r = await this.api.inferAgentSheet(this.key, file, 'output');
+      const cols: any[] = Array.isArray(r.columns) ? r.columns : [];
+      const cur = [...this.outputs()];
+      const existing = new Set(cur.map((v) => v.key));
+      let added = 0;
+      for (const c of cols) {
+        if (!c.key || c.key === 'agent_goal' || existing.has(c.key)) continue;
+        cur.push({
+          key: c.key,
+          label: c.label || c.header || c.key,
+          description: `Captured from call${c.sample ? ` (e.g. ${c.sample})` : ''}`,
+          type: c.type || 'string',
+          options: c.type === 'enum' && Array.isArray(c.options) ? c.options : [],
+          fields: undefined,
+          required: true,
+          save_to_contact: false,
+        });
+        existing.add(c.key);
+        added += 1;
+      }
+      this.outputs.set(cur);
+      const msg = `Picked up ${cols.length} column${cols.length === 1 ? '' : 's'} from ${r.file} (${added} new output field${added === 1 ? '' : 's'} added).`;
+      this.sheetInferMsg.set(msg);
+      this.say(`Imported ${added} output field${added === 1 ? '' : 's'} from ${r.file}`);
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not read uploaded sheet');
+    } finally {
+      this.sheetInferBusy.set(false);
+    }
+  }
+
+  enrichment = computed(() => this.rules().data_enrichment || blankEnrichment());
+  converters = computed(() => this.rules().converters || blankConverters());
+  enrichCommonText(): string { return (this.enrichment().common_fields || []).join(', '); }
+  setEnrichCommonText(v: string): void {
+    const list = String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+    this.patchEnrichment({ common_fields: list });
+  }
+  enrichFanoutText(): string { return (this.enrichment().fanout_fields || []).join(', '); }
+  setEnrichFanoutText(v: string): void {
+    const list = String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+    this.patchEnrichment({ fanout_fields: list });
+  }
+  patchEnrichment(c: Partial<DataEnrichmentConfig>): void {
+    this.rules.update((r) => ({ ...r, data_enrichment: { ...(r.data_enrichment || blankEnrichment()), ...c } }));
+  }
+  applyEnrichPreset(kind: 'supplier' | 'plant'): void {
+    this.enrichTestResult.set(null);
+    if (kind === 'plant') {
+      this.patchEnrichment({
+        enabled: true,
+        mode: 'fanout',
+        lookup_key: 'plant_id',
+        webhook_url: 'https://erp.example.com/api/echo/enrich-plant',
+        method: 'POST',
+        common_fields: ['kam_name', 'plant_name'],
+        fanout_field: 'spocs',
+        fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
+        sample_lookup_value: 'PLT-GUJ-04',
+      });
+      this.say('Loaded Plant ID -> KAM + 4 SPOCs fan-out preset');
+      return;
+    }
+    this.patchEnrichment({
+      enabled: true,
+      mode: 'single',
+      lookup_key: 'supplier_id',
+      webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
+      method: 'POST',
+      common_fields: ['phone_number', 'supplier_name', 'email'],
+      fanout_field: 'spocs',
+      fanout_fields: [],
+      sample_lookup_value: 'SUP-10482',
+    });
+    this.say('Loaded Supplier ID -> Phone, Name, Email preset');
+  }
+  async runEnrichmentTest(): Promise<void> {
+    if (this.enrichTestBusy()) return;
+    this.enrichTestBusy.set(true); this.error.set('');
+    try {
+      const r = await this.api.testAgentEnrichment(this.key, this.enrichment());
+      this.enrichTestResult.set(r);
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not test enrichment webhook');
+    } finally {
+      this.enrichTestBusy.set(false);
+    }
+  }
+  addFetchedEnrichFields(): void {
+    const cfg = this.enrichment();
+    const res = this.enrichTestResult();
+    const cur = [...this.inputs()];
+    const existing = new Set(cur.map((v) => v.key));
+    const guess = (k: string, s = '') => /phone|mobile|tel/.test(k) ? 'phone' : /email/.test(k) ? 'email' : /date|eta/.test(k) ? 'date' : 'string';
+    const candidates: any[] = [];
+    if (cfg.lookup_key) candidates.push({ key: cfg.lookup_key, type: 'string', sample: cfg.sample_lookup_value || '', share_on_call: true, allow_empty: false });
+    if (Array.isArray(res?.fields_to_add) && res.fields_to_add.length) {
+      candidates.push(...res.fields_to_add);
+    } else {
+      for (const k of cfg.common_fields || []) candidates.push({ key: k, type: guess(k), sample: '', share_on_call: true, allow_empty: false });
+      if (cfg.mode === 'fanout') {
+        for (const k of cfg.fanout_fields || []) candidates.push({ key: k, type: guess(k), sample: '', share_on_call: true, allow_empty: false });
+      }
+    }
+    let added = 0;
+    for (const c of candidates) {
+      if (!c.key || existing.has(c.key)) continue;
+      cur.push({ key: c.key, sample: c.sample || '', type: c.type || 'string', transform: '', share_on_call: true, allow_empty: !!c.allow_empty });
+      existing.add(c.key);
+      added += 1;
+    }
+    this.inputs.set(cur);
+    if (!this.settings().primary_id_key && cfg.lookup_key) this.patchSettings({ primary_id_key: cfg.lookup_key });
+    this.say(added ? `Added ${added} enriched field${added === 1 ? '' : 's'} to Inputs` : 'All enriched fields are already in Inputs');
+  }
+  patchConverter(side: 'input' | 'output', c: Partial<SheetConverterConfig>): void {
+    this.rules.update((r) => {
+      const prev = r.converters || blankConverters();
+      const merged = { ...prev[side], ...c };
+      if (merged.mode === 'builtin' && !merged.preset) {
+        merged.preset = side === 'input' ? this.INPUT_CONVERTER_PRESETS[0].key : this.OUTPUT_CONVERTER_PRESETS[0].key;
+      }
+      return { ...r, converters: { ...prev, [side]: merged } };
+    });
+  }
+  async runConverterTest(side: 'input' | 'output'): Promise<void> {
+    if (this.convTestBusy()) return;
+    this.convTestBusy.set(true); this.error.set('');
+    try {
+      const cfg = (this.converters() as any)[side] || {};
+      const r = await this.api.testAgentConverter(this.key, side, cfg);
+      this.convTestResult.set(r);
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not test converter');
+    } finally {
+      this.convTestBusy.set(false);
+    }
+  }
+  prettyJson(v: any): string {
+    try { return JSON.stringify(v, null, 2); } catch { return String(v ?? ''); }
+  }
+  previewCols(rows: any[]): string[] {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    return Object.keys(rows[0] || {});
+  }
   private nodeStorageKey(): string { return `echo.agentNode.${this.key || '_'}`; }
   private persistNode(key: string): void {
     try {
@@ -777,6 +1046,13 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
         goal_config: a.goal_config ? structuredClone(a.goal_config) : defaultGoalConfigFromOutputs(a.output_variables || []),
         engine: { ...br.engine, ...(a.engine || {}) },
         whatsapp: savedWa,
+        data_enrichment: a.data_enrichment ? { ...br.data_enrichment, ...structuredClone(a.data_enrichment) } : br.data_enrichment,
+        converters: a.converters
+          ? {
+              input: { ...br.converters.input, ...(structuredClone(a.converters.input) || {}) },
+              output: { ...br.converters.output, ...(structuredClone(a.converters.output) || {}) },
+            }
+          : br.converters,
       });
       this.references.set(a.references || []);
       this.syncKbFromAgent(a);
@@ -853,6 +1129,8 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
           optional_tools: d.optionalTools,
           tool_policy: d.toolPolicy,
           whatsapp: d.rules.whatsapp,
+          data_enrichment: d.rules.data_enrichment,
+          converters: d.rules.converters,
         });
       }
       if (parts.includes('answers') || parts.includes('goals')) {
@@ -1130,9 +1408,9 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   patchRetry(c: any): void { this.rules.update((r) => ({ ...r, retry: { ...r.retry, ...c } })); }
   protected readonly Math = Math;
   readonly waitModes: { key: WaitMode; label: string; hint: string }[] = [
-    { key: 'static', label: 'Straight', hint: 'Same wait before every retry' },
-    { key: 'linear', label: 'Inclined', hint: 'Grows evenly per retry' },
-    { key: 'exponential', label: 'Curved', hint: 'Doubles on each retry' },
+    { key: 'static', label: 'Fixed', hint: 'Same gap before every retry' },
+    { key: 'linear', label: 'Step up', hint: 'Adds one step on each retry' },
+    { key: 'exponential', label: 'Doubling', hint: 'Doubles on each retry' },
   ];
   retryMode = computed<WaitMode>(() => this.rules().retry.mode || 'static');
   retryCount = computed(() => this.rules().retry.retries ?? 0);

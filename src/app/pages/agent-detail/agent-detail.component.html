@@ -223,71 +223,251 @@
         <div class="modal-head">
           <div>
             <div class="modal-title">Pre-call inputs &amp; sheet grouping</div>
-            <div class="modal-sub">Click any input variable to edit its formatting, sample, or dial rules.</div>
+            <div class="modal-sub">Upload a sample sheet to auto-detect columns, configure webhook enrichment, or attach an input converter.</div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center">
-            <div class="rw-add-wrap">
-              <button type="button" class="btn btn-sm" (click)="addMenu.set(addMenu() === 'input' ? null : 'input')"><app-icon name="plus" [size]="13"></app-icon> Add input</button>
-              @if (addMenu() === 'input') {
-                <div class="rw-type-menu ad-menu-down" role="menu">
-                  @for (t of INPUT_TYPES; track t.key) {
-                    <button type="button" role="menuitem" (click)="addInputOfType(t.key)"><span class="rw-glyph">{{ t.glyph }}</span> {{ t.label }}</button>
-                  }
-                </div>
-              }
-            </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+            <input #inSheetFile type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden (change)="onInputSheetPicked($event)" />
+            @if (inputsTab() === 'fields') {
+              <button type="button" class="btn btn-sm" [disabled]="sheetInferBusy()" (click)="inSheetFile.click()" title="Upload .xlsx or .csv to detect columns automatically">
+                <app-icon name="upload" [size]="13"></app-icon> {{ sheetInferBusy() ? 'Reading…' : 'Import sheet' }}
+              </button>
+              <div class="rw-add-wrap">
+                <button type="button" class="btn btn-sm" (click)="addMenu.set(addMenu() === 'input' ? null : 'input')"><app-icon name="plus" [size]="13"></app-icon> Add input</button>
+                @if (addMenu() === 'input') {
+                  <div class="rw-type-menu ad-menu-down" role="menu">
+                    @for (t of INPUT_TYPES; track t.key) {
+                      <button type="button" role="menuitem" (click)="addInputOfType(t.key)"><span class="rw-glyph">{{ t.glyph }}</span> {{ t.label }}</button>
+                    }
+                  </div>
+                }
+              </div>
+            }
             <button type="button" class="btn-icon" aria-label="Close" (click)="activeModal.set(null)"><app-icon name="close" [size]="16"></app-icon></button>
           </div>
         </div>
         <div class="modal-body ad-modal-body">
-          <div class="ad-field-cards" role="list">
-            @for (v of inputs(); track $index; let i = $index) {
-              <div class="ad-field-card" role="listitem">
-                <button type="button" class="ad-field-main" (click)="openFieldModal('input', i)">
-                  <span class="rw-glyph">{{ typeGlyph(v.type) }}</span>
-                  <span class="ad-field-info">
-                    <b class="mono">{{ v.key || 'untitled' }}</b>
-                    <small>{{ v.sample || 'No sample value' }}@if (v.transform === 'phonetic') { · Phonetic }@if (v.allow_empty) { · Optional }</small>
-                  </span>
-                  <span class="tag">{{ v.type || 'string' }}</span>
-                </button>
-                <span class="ad-field-ops">
-                  <button type="button" class="btn-icon" aria-label="Move up" [disabled]="i === 0" (click)="moveInput(i, -1)">↑</button>
-                  <button type="button" class="btn-icon" aria-label="Move down" [disabled]="i === inputs().length - 1" (click)="moveInput(i, 1)">↓</button>
-                  <button type="button" class="btn-icon" aria-label="Delete" (click)="deleteInput(i)"><app-icon name="trash" [size]="13"></app-icon></button>
-                </span>
-              </div>
-            }
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:2px">
+            <div class="seg" role="tablist" aria-label="Input setup sections">
+              <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'fields'" [class.on]="inputsTab() === 'fields'" (click)="setInputsTab('fields')">Fields ({{ inputs().length }})</button>
+              <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'enrichment'" [class.on]="inputsTab() === 'enrichment'" (click)="setInputsTab('enrichment')">
+                Enrichment@if (enrichment().enabled) { · On }
+              </button>
+              <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'converter'" [class.on]="inputsTab() === 'converter'" (click)="setInputsTab('converter')">
+                Converter@if (converters().input.mode !== 'none') { · {{ converters().input.mode === 'builtin' ? 'Built-in' : 'Webhook' }} }
+              </button>
+            </div>
           </div>
 
-          <div class="set-box" style="gap:10px">
-            <div class="set-title">Sheet &amp; Grouping</div>
-            <div class="ra-two">
-              <label class="field"><span class="field-label">Primary ID column</span>
-                <select class="select" [ngModel]="settings().primary_id_key" (ngModelChange)="patchSettings({primary_id_key: $event})">
-                  <option value="">None</option>
-                  @for (k of inputKeys(); track k) { <option [value]="k">{{ k }}</option> }
-                </select></label>
-              <label class="field"><span class="field-label">Rows per call</span>
-                <select class="select" [ngModel]="plan().mode" (ngModelChange)="patchPlan({mode: $event})">
-                  <option value="row">One row per call</option>
-                  <option value="group">Group multiple rows into one call</option>
-                </select></label>
-            </div>
-            @if (plan().mode === 'group') {
-              <div class="ra-two">
-                <label class="field"><span class="field-label">Group by</span>
-                  <select class="select" [ngModel]="plan().group_by" (ngModelChange)="patchPlan({group_by: $event})">
-                    @for (k of inputKeys(); track k) { <option [value]="k">{{ k }}</option> }
-                  </select></label>
-                <label class="field"><span class="field-label">Max rows</span>
-                  <input class="input" type="number" min="1" max="20" [ngModel]="plan().max_rows" (ngModelChange)="patchPlan({max_rows: +$event || 8})" /></label>
+          @if (inputsTab() === 'fields') {
+            @if (sheetInferMsg()) {
+              <div class="note note-ok" style="padding:8px 10px; border-radius:8px; background:var(--mint-bg); color:var(--mint); font-size:12.5px">
+                {{ sheetInferMsg() }}
               </div>
             }
-          </div>
+            <div class="ad-field-cards" role="list">
+              @for (v of inputs(); track $index; let i = $index) {
+                <div class="ad-field-card" role="listitem">
+                  <button type="button" class="ad-field-main" (click)="openFieldModal('input', i)">
+                    <span class="rw-glyph">{{ typeGlyph(v.type) }}</span>
+                    <span class="ad-field-info">
+                      <b class="mono">{{ v.key || 'untitled' }}</b>
+                      <small>{{ v.sample || 'No sample value' }}@if (v.transform === 'phonetic') { · Phonetic }@if (v.allow_empty) { · Optional }</small>
+                    </span>
+                    <span class="tag">{{ v.type || 'string' }}</span>
+                  </button>
+                  <span class="ad-field-ops">
+                    <button type="button" class="btn-icon" aria-label="Move up" [disabled]="i === 0" (click)="moveInput(i, -1)">↑</button>
+                    <button type="button" class="btn-icon" aria-label="Move down" [disabled]="i === inputs().length - 1" (click)="moveInput(i, 1)">↓</button>
+                    <button type="button" class="btn-icon" aria-label="Delete" (click)="deleteInput(i)"><app-icon name="trash" [size]="13"></app-icon></button>
+                  </span>
+                </div>
+              }
+            </div>
+
+            <div class="set-box" style="gap:10px">
+              <div class="set-title">Sheet &amp; Grouping</div>
+              <div class="ra-two">
+                <label class="field"><span class="field-label">Primary ID column</span>
+                  <select class="select" [ngModel]="settings().primary_id_key" (ngModelChange)="patchSettings({primary_id_key: $event})">
+                    <option value="">None</option>
+                    @for (k of inputKeys(); track k) { <option [value]="k">{{ k }}</option> }
+                  </select></label>
+                <label class="field"><span class="field-label">Rows per call</span>
+                  <select class="select" [ngModel]="plan().mode" (ngModelChange)="patchPlan({mode: $event})">
+                    <option value="row">One row per call</option>
+                    <option value="group">Group multiple rows into one call</option>
+                  </select></label>
+              </div>
+              @if (plan().mode === 'group') {
+                <div class="ra-two">
+                  <label class="field"><span class="field-label">Group by</span>
+                    <select class="select" [ngModel]="plan().group_by" (ngModelChange)="patchPlan({group_by: $event})">
+                      @for (k of inputKeys(); track k) { <option [value]="k">{{ k }}</option> }
+                    </select></label>
+                  <label class="field"><span class="field-label">Max rows</span>
+                    <input class="input" type="number" min="1" max="20" [ngModel]="plan().max_rows" (ngModelChange)="patchPlan({max_rows: +$event || 8})" /></label>
+                </div>
+              }
+            </div>
+          }
+
+          @if (inputsTab() === 'enrichment') {
+            <div class="set-box" style="gap:10px">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+                <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; cursor:pointer">
+                  <input type="checkbox" [ngModel]="enrichment().enabled" (ngModelChange)="patchEnrichment({enabled: !!$event})" />
+                  <span>Enrich thin ID sheets via webhook before calling</span>
+                </label>
+                <div style="display:flex; gap:6px; flex-wrap:wrap">
+                  <button type="button" class="btn btn-sm" (click)="applyEnrichPreset('supplier')">Preset: Supplier ID (1:1)</button>
+                  <button type="button" class="btn btn-sm" (click)="applyEnrichPreset('plant')">Preset: Plant ID → KAM + 4 SPOCs (1:N)</button>
+                </div>
+              </div>
+              <div class="set-help">Upload sheets that only contain an ID (like <code class="mono">supplier_id</code> or <code class="mono">plant_id</code>). Before calling, Echo looks up missing fields or fans out 1 ID into multiple SPOC calls.</div>
+
+              <div class="ra-two">
+                <label class="field"><span class="field-label">Lookup ID column in sheet</span>
+                  <input class="input mono" [ngModel]="enrichment().lookup_key" (ngModelChange)="patchEnrichment({lookup_key: $event})" placeholder="supplier_id or plant_id" /></label>
+                <label class="field"><span class="field-label">Enrichment mode</span>
+                  <select class="select" [ngModel]="enrichment().mode" (ngModelChange)="patchEnrichment({mode: $event})">
+                    <option value="single">1:1 Lookup (1 row → 1 enriched call)</option>
+                    <option value="fanout">1:N Fan-out (1 ID → multiple SPOC calls)</option>
+                  </select></label>
+              </div>
+
+              <div class="ra-two">
+                <label class="field"><span class="field-label">Webhook URL</span>
+                  <input class="input mono" [ngModel]="enrichment().webhook_url" (ngModelChange)="patchEnrichment({webhook_url: $event})" placeholder="https://erp.example.com/api/echo/enrich" /></label>
+                <label class="field"><span class="field-label">Method &amp; optional auth header</span>
+                  <div style="display:flex; gap:6px">
+                    <select class="select" style="width:92px" [ngModel]="enrichment().method" (ngModelChange)="patchEnrichment({method: $event})">
+                      <option value="POST">POST</option>
+                      <option value="GET">GET</option>
+                    </select>
+                    <input class="input mono" [ngModel]="enrichment().auth_header" (ngModelChange)="patchEnrichment({auth_header: $event})" placeholder="Authorization: Bearer …" />
+                  </div></label>
+              </div>
+
+              <label class="field"><span class="field-label">Common fields fetched (comma-separated)</span>
+                <input class="input mono" [ngModel]="enrichCommonText()" (ngModelChange)="setEnrichCommonText($event)" placeholder="phone_number, supplier_name, email" />
+                <span class="set-help">Attached to the row (for 1:N fan-out, shared across every call for that ID, e.g. <code class="mono">kam_name, plant_name</code>).</span></label>
+
+              @if (enrichment().mode === 'fanout') {
+                <div class="ra-two">
+                  <label class="field"><span class="field-label">Webhook array key to iterate</span>
+                    <input class="input mono" [ngModel]="enrichment().fanout_field" (ngModelChange)="patchEnrichment({fanout_field: $event})" placeholder="spocs" /></label>
+                  <label class="field"><span class="field-label">Per-call fields per item</span>
+                    <input class="input mono" [ngModel]="enrichFanoutText()" (ngModelChange)="setEnrichFanoutText($event)" placeholder="spoc_name, spoc_phone, spoc_email" /></label>
+                </div>
+                <div class="set-help">Example: 1 uploaded <code class="mono">plant_id</code> returns common <code class="mono">kam_name</code> + <code class="mono">plant_name</code> plus 4 items under <code class="mono">spocs</code> → Echo schedules 4 outbound calls and consolidates results back under that plant.</div>
+              }
+
+              <div class="ra-two" style="align-items:end">
+                <label class="field"><span class="field-label">Test sample ID</span>
+                  <input class="input mono" [ngModel]="enrichment().sample_lookup_value" (ngModelChange)="patchEnrichment({sample_lookup_value: $event})" placeholder="SUP-10482" /></label>
+                <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap">
+                  <button type="button" class="btn btn-sm" (click)="addFetchedEnrichFields()">+ Add fields to inputs</button>
+                  <button type="button" class="btn btn-sm btn-primary" [disabled]="enrichTestBusy()" (click)="runEnrichmentTest()">
+                    {{ enrichTestBusy() ? 'Testing…' : 'Test enrichment' }}
+                  </button>
+                </div>
+              </div>
+
+              @if (enrichTestResult(); as er) {
+                <div class="set-box" style="gap:8px; background:var(--surface-2, #f8fafc)">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
+                    <span class="tag">{{ er.mode === 'fanout' ? '1:N Fan-out' : '1:1 Lookup' }} · HTTP {{ er.status_code }} ({{ er.latency_ms }} ms)</span>
+                    <button type="button" class="btn btn-sm" (click)="addFetchedEnrichFields()">Apply {{ er.fields_to_add?.length || 0 }} fetched fields</button>
+                  </div>
+                  <div style="font-size:12.5px; color:var(--ink)">{{ er.summary }}</div>
+                  @if (er.spawned_calls?.length) {
+                    <div style="overflow:auto">
+                      <table class="tbl" style="font-size:12px">
+                        <thead>
+                          <tr>
+                            @for (col of previewCols(er.spawned_calls); track col) { <th class="mono">{{ col }}</th> }
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (row of er.spawned_calls; track $index) {
+                            <tr>
+                              @for (col of previewCols(er.spawned_calls); track col) { <td>{{ row[col] }}</td> }
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  }
+                  <details style="font-size:12px">
+                    <summary style="cursor:pointer; color:var(--ink-3)">Webhook JSON response</summary>
+                    <pre class="mono" style="margin:6px 0 0; font-size:11.5px; white-space:pre-wrap; overflow:auto; max-height:180px">{{ prettyJson(er.response_json) }}</pre>
+                  </details>
+                </div>
+              }
+            </div>
+          }
+
+          @if (inputsTab() === 'converter') {
+            <div class="set-box" style="gap:10px">
+              <div class="set-title">Input sheet converter</div>
+              <div class="set-help">Use when teams upload custom ERP spreadsheets (like PI Industries’ multi-line Open PO sheet) so Echo converts them into compatible call rows automatically.</div>
+              <div class="ra-two">
+                <label class="field"><span class="field-label">Converter mode</span>
+                  <select class="select" [ngModel]="converters().input.mode" (ngModelChange)="patchConverter('input', {mode: $event})">
+                    <option value="none">None (sheet already matches agent inputs)</option>
+                    <option value="builtin">Built-in converter preset</option>
+                    <option value="webhook">Custom webhook converter</option>
+                  </select></label>
+                @if (converters().input.mode === 'builtin') {
+                  <label class="field"><span class="field-label">Built-in preset</span>
+                    <select class="select" [ngModel]="converters().input.preset" (ngModelChange)="patchConverter('input', {preset: $event})">
+                      <option value="">Select preset…</option>
+                      @for (p of INPUT_CONVERTER_PRESETS; track p.key) {
+                        <option [value]="p.key">{{ p.label }}</option>
+                      }
+                    </select></label>
+                }
+                @if (converters().input.mode === 'webhook') {
+                  <label class="field"><span class="field-label">Converter webhook URL</span>
+                    <input class="input mono" [ngModel]="converters().input.webhook_url" (ngModelChange)="patchConverter('input', {webhook_url: $event})" placeholder="https://erp.example.com/api/convert-input" /></label>
+                }
+              </div>
+              <div style="display:flex; justify-content:flex-end">
+                <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('input')">
+                  {{ convTestBusy() ? 'Testing…' : 'Test input converter' }}
+                </button>
+              </div>
+              @if (convTestResult(); as cr) {
+                @if (cr.side === 'input') {
+                  <div class="set-box" style="gap:8px; background:var(--surface-2, #f8fafc)">
+                    <div style="font-size:12.5px; color:var(--ink)">{{ cr.summary }}</div>
+                    @if (cr.source_shape) {
+                      <div class="set-help"><b>From:</b> {{ cr.source_shape }} → <b>To:</b> {{ cr.target_shape }}</div>
+                    }
+                    @if (cr.preview_rows?.length) {
+                      <div style="overflow:auto">
+                        <table class="tbl" style="font-size:12px">
+                          <thead>
+                            <tr>@for (col of previewCols(cr.preview_rows); track col) { <th class="mono">{{ col }}</th> }</tr>
+                          </thead>
+                          <tbody>
+                            @for (row of cr.preview_rows; track $index) {
+                              <tr>@for (col of previewCols(cr.preview_rows); track col) { <td>{{ row[col] }}</td> }</tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    }
+                  </div>
+                }
+              }
+            </div>
+          }
         </div>
         <div class="modal-foot">
-          <span class="row-sub">{{ inputs().length }} input variable{{ inputs().length === 1 ? '' : 's' }}</span>
+          <span class="row-sub">
+            {{ inputs().length }} input{{ inputs().length === 1 ? '' : 's' }}@if (enrichment().enabled) { · Enrichment on ({{ enrichment().mode === 'fanout' ? '1:N' : '1:1' }}) }@if (converters().input.mode !== 'none') { · Converter: {{ converters().input.mode }} }
+          </span>
           <button type="button" class="btn btn-primary" (click)="activeModal.set(null)">Done</button>
         </div>
       </div>
@@ -300,44 +480,128 @@
         <div class="modal-head">
           <div>
             <div class="modal-title">Post-call extraction</div>
-            <div class="modal-sub">Click any field to edit its Choices, Yes/No settings, description, or sub-fields.</div>
+            <div class="modal-sub">Define answers to capture from calls, import columns from an output template, or attach an output converter.</div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center">
-            <div class="rw-add-wrap">
-              <button type="button" class="btn btn-sm" (click)="addMenu.set(addMenu() === 'output' ? null : 'output')"><app-icon name="plus" [size]="13"></app-icon> Add field</button>
-              @if (addMenu() === 'output') {
-                <div class="rw-type-menu ad-menu-down" role="menu">
-                  @for (t of OUTPUT_TYPES; track t.key) {
-                    <button type="button" role="menuitem" (click)="addOutputOfType(t.key)"><span class="rw-glyph">{{ t.glyph }}</span> {{ t.label }}</button>
-                  }
-                </div>
-              }
-            </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+            <input #outSheetFile type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden (change)="onOutputSheetPicked($event)" />
+            @if (outputsTab() === 'fields') {
+              <button type="button" class="btn btn-sm" [disabled]="sheetInferBusy()" (click)="outSheetFile.click()" title="Upload expected output .xlsx or .csv to add answer columns">
+                <app-icon name="upload" [size]="13"></app-icon> {{ sheetInferBusy() ? 'Reading…' : 'Import sheet' }}
+              </button>
+              <div class="rw-add-wrap">
+                <button type="button" class="btn btn-sm" (click)="addMenu.set(addMenu() === 'output' ? null : 'output')"><app-icon name="plus" [size]="13"></app-icon> Add field</button>
+                @if (addMenu() === 'output') {
+                  <div class="rw-type-menu ad-menu-down" role="menu">
+                    @for (t of OUTPUT_TYPES; track t.key) {
+                      <button type="button" role="menuitem" (click)="addOutputOfType(t.key)"><span class="rw-glyph">{{ t.glyph }}</span> {{ t.label }}</button>
+                    }
+                  </div>
+                }
+              </div>
+            }
             <button type="button" class="btn-icon" aria-label="Close" (click)="activeModal.set(null)"><app-icon name="close" [size]="16"></app-icon></button>
           </div>
         </div>
         <div class="modal-body ad-modal-body">
-          <div class="ad-field-cards" role="list">
-            @for (v of outputs(); track $index; let i = $index) {
-              <div class="ad-field-card" role="listitem">
-                <button type="button" class="ad-field-main" (click)="openFieldModal('output', i)">
-                  <span class="rw-glyph">{{ typeGlyph(v.type) }}</span>
-                  <span class="ad-field-info">
-                    <b>{{ v.label || v.key || 'untitled' }}</b>
-                    <small>{{ v.description || 'No extraction description' }}</small>
-                  </span>
-                  <span class="tag">{{ v.type === 'enum' ? (v.options?.length || 0) + ' choices' : v.type === 'list' ? (v.fields?.length || 0) + ' cols' : (v.type === 'boolean' ? 'Yes/No' : v.type || 'Text') }}</span>
-                </button>
-                <span class="ad-field-ops">
-                  <button type="button" class="btn-icon" aria-label="Move up" [disabled]="i === 0 || v.locked" (click)="moveOutput(i, -1)">↑</button>
-                  <button type="button" class="btn-icon" aria-label="Move down" [disabled]="i === outputs().length - 1 || v.locked" (click)="moveOutput(i, 1)">↓</button>
-                  @if (!v.locked && v.key !== 'agent_goal') {
-                    <button type="button" class="btn-icon" aria-label="Delete" (click)="deleteOutput(i)"><app-icon name="trash" [size]="13"></app-icon></button>
-                  }
-                </span>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:2px">
+            <div class="seg" role="tablist" aria-label="Output setup sections">
+              <button type="button" role="tab" [attr.aria-selected]="outputsTab() === 'fields'" [class.on]="outputsTab() === 'fields'" (click)="setOutputsTab('fields')">Fields ({{ outputs().length }})</button>
+              <button type="button" role="tab" [attr.aria-selected]="outputsTab() === 'converter'" [class.on]="outputsTab() === 'converter'" (click)="setOutputsTab('converter')">
+                Output converter@if (converters().output.mode !== 'none') { · {{ converters().output.mode === 'builtin' ? 'Built-in' : 'Webhook' }} }
+              </button>
+            </div>
+          </div>
+
+          @if (outputsTab() === 'fields') {
+            @if (sheetInferMsg()) {
+              <div class="note note-ok" style="padding:8px 10px; border-radius:8px; background:var(--mint-bg); color:var(--mint); font-size:12.5px">
+                {{ sheetInferMsg() }}
               </div>
             }
-          </div>
+            <div class="ad-field-cards" role="list">
+              @for (v of outputs(); track $index; let i = $index) {
+                <div class="ad-field-card" role="listitem">
+                  <button type="button" class="ad-field-main" (click)="openFieldModal('output', i)">
+                    <span class="rw-glyph">{{ typeGlyph(v.type) }}</span>
+                    <span class="ad-field-info">
+                      <b>{{ v.label || v.key || 'untitled' }}</b>
+                      <small>{{ v.description || 'No extraction description' }}</small>
+                    </span>
+                    <span class="tag">{{ v.type === 'enum' ? (v.options?.length || 0) + ' choices' : v.type === 'list' ? (v.fields?.length || 0) + ' cols' : (v.type === 'boolean' ? 'Yes/No' : v.type || 'Text') }}</span>
+                  </button>
+                  <span class="ad-field-ops">
+                    <button type="button" class="btn-icon" aria-label="Move up" [disabled]="i === 0 || v.locked" (click)="moveOutput(i, -1)">↑</button>
+                    <button type="button" class="btn-icon" aria-label="Move down" [disabled]="i === outputs().length - 1 || v.locked" (click)="moveOutput(i, 1)">↓</button>
+                    @if (!v.locked && v.key !== 'agent_goal') {
+                      <button type="button" class="btn-icon" aria-label="Delete" (click)="deleteOutput(i)"><app-icon name="trash" [size]="13"></app-icon></button>
+                    }
+                  </span>
+                </div>
+              }
+            </div>
+          }
+
+          @if (outputsTab() === 'converter') {
+            <div class="set-box" style="gap:10px">
+              <div class="set-title">Output sheet converter</div>
+              <div class="set-help">Transform Echo’s post-call answers into a multi-sheet or custom ERP export (such as PI Industries’ 7-sheet, 60-column report).</div>
+              <div class="ra-two">
+                <label class="field"><span class="field-label">Converter mode</span>
+                  <select class="select" [ngModel]="converters().output.mode" (ngModelChange)="patchConverter('output', {mode: $event})">
+                    <option value="none">None (standard Echo results workbook)</option>
+                    <option value="builtin">Built-in converter preset</option>
+                    <option value="webhook">Custom webhook converter</option>
+                  </select></label>
+                @if (converters().output.mode === 'builtin') {
+                  <label class="field"><span class="field-label">Built-in preset</span>
+                    <select class="select" [ngModel]="converters().output.preset" (ngModelChange)="patchConverter('output', {preset: $event})">
+                      <option value="">Select preset…</option>
+                      @for (p of OUTPUT_CONVERTER_PRESETS; track p.key) {
+                        <option [value]="p.key">{{ p.label }}</option>
+                      }
+                    </select></label>
+                }
+                @if (converters().output.mode === 'webhook') {
+                  <label class="field"><span class="field-label">Converter webhook URL</span>
+                    <input class="input mono" [ngModel]="converters().output.webhook_url" (ngModelChange)="patchConverter('output', {webhook_url: $event})" placeholder="https://erp.example.com/api/convert-output" /></label>
+                }
+              </div>
+              <div style="display:flex; justify-content:flex-end">
+                <button type="button" class="btn btn-sm btn-primary" [disabled]="convTestBusy()" (click)="runConverterTest('output')">
+                  {{ convTestBusy() ? 'Testing…' : 'Test output converter' }}
+                </button>
+              </div>
+              @if (convTestResult(); as cr) {
+                @if (cr.side === 'output') {
+                  <div class="set-box" style="gap:8px; background:var(--surface-2, #f8fafc)">
+                    <div style="font-size:12.5px; color:var(--ink)">{{ cr.summary }}</div>
+                    @if (cr.source_shape) {
+                      <div class="set-help"><b>From:</b> {{ cr.source_shape }} → <b>To:</b> {{ cr.target_shape }}</div>
+                    }
+                    @if (cr.sheets?.length) {
+                      <div style="display:flex; gap:5px; flex-wrap:wrap">
+                        @for (sh of cr.sheets; track sh) { <span class="tag">{{ sh }}</span> }
+                      </div>
+                    }
+                    @if (cr.preview_rows?.length) {
+                      <div style="overflow:auto">
+                        <table class="tbl" style="font-size:12px">
+                          <thead>
+                            <tr>@for (col of previewCols(cr.preview_rows); track col) { <th class="mono">{{ col }}</th> }</tr>
+                          </thead>
+                          <tbody>
+                            @for (row of cr.preview_rows; track $index) {
+                              <tr>@for (col of previewCols(cr.preview_rows); track col) { <td>{{ row[col] }}</td> }</tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    }
+                  </div>
+                }
+              }
+            </div>
+          }
         </div>
         <div class="modal-foot">
           <button type="button" class="rw-model-chip" (click)="voiceOpen.set(true)" [title]="'Extraction model: ' + extractionModelLabel()">

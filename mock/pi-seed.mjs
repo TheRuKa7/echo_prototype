@@ -186,6 +186,20 @@ export function piAgent(now) {
     },
     // SOW v1.2 Retry Policy: up to 3 automated attempts across alternating morning/afternoon windows.
     retry: { tries: 3, gap_minutes: 180, on: ['no_answer', 'busy', 'unreachable', 'network_error', 'call_dropped', 'no_reply', 'voicemail', 'caller_hung_up'], answer_field: 'call_result', answer_values: ['callback_requested'] },
+    converters: {
+      input: {
+        mode: 'builtin',
+        preset: 'pi_open_lines_to_single_row',
+        url: '',
+        note: 'Converts PI 1_PI_Original_Input_Open_Lines.xlsx (1 row/PO line) into 2_System_Compatible_Input_Single_Row_Single_Call.xlsx (max 8 lines/call, sorted by flow urgency).',
+      },
+      output: {
+        mode: 'builtin',
+        preset: 'pi_call_results_to_7sheet',
+        url: '',
+        note: 'Expands Call_Results + line_outcomes_json back into 4_PI_Final_Output_Campaign_Result.xlsx (7 sheets, 60 columns, SOW v1.2 KPIs).',
+      },
+    },
     sync_target: { type: 'none', url: '' },
     synced_platform: null, sync_status: null, sync_last_error: null, synced_at: null,
     created_at: now, updated_at: now, updated_by: 'admin@example.com',

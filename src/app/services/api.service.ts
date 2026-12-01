@@ -473,6 +473,15 @@ export class ApiService {
   checkAgentFile(key: string, file: File, plan?: any): Promise<any> {
     return this.postFile(ENDPOINTS.agents.checkFile(key), file, plan ? { plan: JSON.stringify(plan) } : {});
   }
+  inferAgentSheet(key: string, file: File, kind: 'input' | 'output' = 'input'): Promise<any> {
+    return this.postFile(`/api/agents/${encodeURIComponent(key)}/infer-sheet`, file, { kind });
+  }
+  testAgentEnrichment(key: string, cfg: any): Promise<any> {
+    return this.sendJSON(`/api/agents/${encodeURIComponent(key)}/enrichment/test`, 'POST', cfg || {});
+  }
+  testAgentConverter(key: string, side: 'input' | 'output', cfg: any): Promise<any> {
+    return this.sendJSON(`/api/agents/${encodeURIComponent(key)}/converter/test`, 'POST', { side, ...(cfg || {}) });
+  }
   addAgentReference(key: string, file: File, scope: string): Promise<any> {
     return this.postFile(ENDPOINTS.agents.references(key), file, { scope });
   }

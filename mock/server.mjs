@@ -260,6 +260,23 @@ function agentDefaults(a) {
     ],
   };
   if (!a.engine || !String(a.engine.s2s || a.engine.stt || '').includes('-')) a.engine = { preset: 'balanced', mode: 'pipeline', stt: 'saaras-v4', stt_fallback: 'soniox-stt-rt-v5', llm: 'gpt-6-luna', fallback: 'deepseek-v4.1-flash', tts: 'bulbul-v3', tts_fallback: 'sonic-3.6', realtime_alt: 'gemini-3.8-live', turn_detector: 'livekit', voice: 'anushka (female)' };
+  a.data_enrichment ||= {
+    enabled: false,
+    preset: 'supplier_contact',
+    lookup_key: (a.input_variables || [])[0]?.key || 'supplier_code',
+    url: 'https://erp.example.com/api/echo/enrich',
+    method: 'POST',
+    auth_type: 'bearer',
+    mode: 'single',
+    common_fields: ['phone_number', 'supplier_name', 'email'],
+    fanout_path: 'spocs',
+    fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
+    max_calls_per_row: 4,
+  };
+  a.converters ||= {
+    input: { mode: 'none', preset: 'custom', url: '', note: '' },
+    output: { mode: 'none', preset: 'custom', url: '', note: '' },
+  };
   return a;
 }
 const planOf = (a) => ({ mode: 'row', max_rows: 8, overflow: 'split', order_dir: 'asc', call_columns: [], row_columns: [], ...(a?.input_plan || {}) });
@@ -1920,14 +1937,14 @@ on('POST', '/api/agents', ({ res, body, q }) => {
     synced_platform: null, sync_status: null, sync_last_error: null, synced_at: null, created_at: nowIso(), updated_at: nowIso(), updated_by: signedInEmail,
   };
   agentDefaults(a);
-  if (from) for (const k of ['input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp']) a[k] = structuredClone(from[k]);
+  if (from) for (const k of ['input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'converters']) a[k] = structuredClone(from[k]);
   agents.unshift(a); json(res, 201, { agent: a });
 });
 on('GET', '/api/agents/:key', ({ res, p }) => { const a = agentByKey(p.key); a ? json(res, 200, { agent: a }) : fail(res, 404, 'Agent not found'); });
 on('PUT', '/api/agents/:key', ({ res, p, body }) => {
   const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
   if (body.ozonetel_campaign && foreignLine(body.ozonetel_campaign, a.org_id || 'org_moglix')) return fail(res, 403, 'That calling line belongs to another workspace. Pick one of this workspace\'s own lines.');
-  for (const k of ['label', 'description', 'voice', 'ozonetel_campaign', 'ozonetel_type', 'primary_id_key', 'primary_id_label', 'input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp']) if (k in body) a[k] = body[k];
+  for (const k of ['label', 'description', 'voice', 'ozonetel_campaign', 'ozonetel_type', 'primary_id_key', 'primary_id_label', 'input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'converters']) if (k in body) a[k] = body[k];
   if ('sync_target' in body) {
     a.sync_target = body.sync_target || { type: 'none', url: '' };
     a.synced_platform = a.sync_target.type === 'none' ? null : a.sync_target.type;
@@ -1996,6 +2013,229 @@ on('POST', '/api/agents/:key/check-file', ({ res, p, req, raw: buf }) => {
     headers, mapping: prop.map((m) => ({ column: m.column, index: m.index, header: m.header, matched_by: m.matched_by, required: m.required })), answer_credits: groups.reduce((n, g) => n + g.rows.length, 0) * credits.price('answered_line'),
     sample: groups.slice(0, 4).map((g) => ({ key: g.key, rows: g.rows.length, first: g.rows.slice(0, 3).map((r) => r.row) })) });
 });
+
+function inferColType(key, vals, kind = 'input') {
+  const clean = vals.map((x) => String(x ?? '').trim()).filter(Boolean);
+  const all = (re) => clean.length > 0 && clean.every((x) => re.test(x));
+  const isCodeOrDoc = /po_|^po$|order|invoice|code|pin|zip|hsn|gst|batch|_id$|^id$|_no$|number/.test(key);
+  if (/phone|mobile|contact_no|whatsapp|cell|tel/.test(key) || (!isCodeOrDoc && all(/^\+?[\d\s()-]{10,15}$/))) return { type: 'phone', options: [] };
+  if (/email|mail/.test(key) || all(/^[^@\s]+@[^@\s.]+\.[^@\s]+$/)) return { type: 'email', options: [] };
+  if (/date|due|eta|_on$|deadline|schedule/.test(key) || all(/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$|^\d{4}-\d{2}-\d{2}/)) return { type: 'date', options: [] };
+  const uniq = [...new Set(clean)];
+  const boolSet = new Set(['yes', 'no', 'true', 'false', 'y', 'n', '0', '1']);
+  if (kind === 'output' && uniq.length >= 1 && uniq.every((x) => boolSet.has(x.toLowerCase()))) return { type: 'boolean', options: [] };
+  if (all(/^-?[\d,]+(\.\d+)?$/) && !/code|_no$|number|id$|pin|phone|mobile/.test(key)) return { type: 'number', options: [] };
+  if (kind === 'output' && uniq.length >= 2 && uniq.length <= 8 && clean.length >= uniq.length && uniq.every((x) => x.length <= 36)) return { type: 'enum', options: uniq };
+  return { type: 'string', options: [] };
+}
+function guessFieldType(key, sample = '') {
+  const k = String(key || '').toLowerCase();
+  if (/phone|mobile|whatsapp|cell|tel/.test(k) || /^\+?[\d\s-]{8,15}$/.test(String(sample))) return 'phone';
+  if (/email/.test(k) || /^[^@\s]+@[^@\s]+$/.test(String(sample))) return 'email';
+  if (/date|eta|due/.test(k)) return 'date';
+  if (/qty|count|amount|price|rate|num/.test(k)) return 'number';
+  return 'string';
+}
+
+on('POST', '/api/agents/:key/infer-sheet', ({ req, res, p, raw: buf }) => {
+  const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
+  const form = multipart(req, buf);
+  if (!form.file?.content) return fail(res, 400, 'Upload an .xlsx, .xls or .csv file');
+  const kind = form.kind === 'output' ? 'output' : 'input';
+  const rows = readTable(form.file.filename, form.file.content);
+  const [head = [], ...data] = rows;
+  if (!head.length) return fail(res, 400, 'Could not find header columns in the first row');
+  const seen = {};
+  const cols = [];
+  head.forEach((rawHeader, idx) => {
+    const h = String(rawHeader ?? '').trim();
+    if (!h) return;
+    let key = h.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || `col_${idx + 1}`;
+    seen[key] = (seen[key] || 0) + 1;
+    if (seen[key] > 1) key = `${key}_${seen[key]}`;
+    const vals = data.slice(0, 100).map((r) => r[idx]);
+    const sample = String(vals.find((x) => String(x ?? '').trim() !== '') ?? '').trim();
+    const { type, options } = inferColType(key, vals, kind);
+    const isId = /order|po_|^po$|invoice|_no$|number|code|^id$|_id$|line|lr|awb|docket|batch|plant/.test(key);
+    const phonetic = kind === 'input' && type === 'string' && isId && vals.some((x) => /\d{4,}/.test(String(x || '')));
+    cols.push({
+      key,
+      header: h,
+      label: h,
+      type,
+      options,
+      sample,
+      transform: phonetic ? 'phonetic' : '',
+      share_on_call: true,
+      allow_empty: kind === 'input' ? !(type === 'phone' || /supplier_code|vendor_code|plant_id|^id$|phone|mobile/.test(key)) : false,
+      required: kind === 'output' ? true : (type === 'phone' || /supplier_code|vendor_code|plant_id|^id$|phone|mobile/.test(key)),
+    });
+  });
+  json(res, 200, { file: form.file.filename, kind, row_count: data.length, columns: cols });
+});
+
+on('POST', '/api/agents/:key/enrichment/test', ({ res, p, body }) => {
+  const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
+  const cfg = body || {};
+  const mode = cfg.mode === 'fanout' ? 'fanout' : 'single';
+  const lookupKey = String(cfg.lookup_key || (mode === 'fanout' ? 'plant_id' : 'supplier_id')).trim();
+  const lookupVal = String(cfg.sample_lookup_value || (mode === 'fanout' ? 'PLT-GUJ-04' : 'SUP-10482')).trim();
+  const commonFields = (Array.isArray(cfg.common_fields) && cfg.common_fields.length)
+    ? cfg.common_fields
+    : (mode === 'fanout' ? ['kam_name', 'plant_name'] : ['phone_number', 'supplier_name', 'email']);
+
+  if (mode === 'fanout') {
+    const spocKeys = (Array.isArray(cfg.fanout_fields) && cfg.fanout_fields.length)
+      ? cfg.fanout_fields
+      : ['spoc_name', 'spoc_phone', 'spoc_email'];
+    const commonData = {};
+    commonFields.forEach((f) => {
+      if (/kam/.test(f)) commonData[f] = 'Rohan Deshmukh';
+      else if (/plant_name|plant/.test(f)) commonData[f] = 'Panoli Formulation Plant IV';
+      else if (/city|location/.test(f)) commonData[f] = 'Bharuch, Gujarat';
+      else if (/email/.test(f)) commonData[f] = 'kam.panoli@enterprise.example';
+      else commonData[f] = `Sample ${f}`;
+    });
+    const spocTemplates = [
+      ['Rajesh Patel', '9825011201', 'rajesh.patel@plant-guj04.example', 'Dispatch Lead'],
+      ['Meena Shah', '9825011202', 'meena.shah@plant-guj04.example', 'Production Planner'],
+      ['Vikram Joshi', '9825011203', 'vikram.joshi@plant-guj04.example', 'QA Head'],
+      ['Anita Desai', '9825011204', 'anita.desai@plant-guj04.example', 'Plant Commercial'],
+    ];
+    const spocItems = spocTemplates.map(([nm, ph, em, role]) => {
+      const obj = {};
+      spocKeys.forEach((f) => {
+        if (/phone|mobile|tel/.test(f)) obj[f] = ph;
+        else if (/email/.test(f)) obj[f] = em;
+        else if (/role|title|dept/.test(f)) obj[f] = role;
+        else if (/name/.test(f)) obj[f] = nm;
+        else obj[f] = `${nm} (${f})`;
+      });
+      return obj;
+    });
+    const fanKey = String(cfg.fanout_field || 'spocs').trim();
+    const responseJson = { [lookupKey]: lookupVal, ...commonData, [fanKey]: spocItems };
+    const spawnedCalls = spocItems.map((sp, i) => ({
+      call_seq: i + 1,
+      group_key: lookupVal,
+      [lookupKey]: lookupVal,
+      ...commonData,
+      ...sp,
+    }));
+    const fieldsToAdd = [...commonFields, ...spocKeys].map((key) => ({
+      key,
+      type: guessFieldType(key, spawnedCalls[0]?.[key] || ''),
+      sample: String(spawnedCalls[0]?.[key] ?? ''),
+      share_on_call: true,
+      allow_empty: false,
+    }));
+    return json(res, 200, {
+      ok: true,
+      status_code: 200,
+      latency_ms: 142,
+      mode: 'fanout',
+      webhook_url: cfg.webhook_url || 'https://erp.example.com/api/echo/enrich-plant',
+      summary: `1 uploaded row (${lookupVal}) -> fetched ${commonFields.length} common field(s) + ${spocItems.length} SPOCs -> spawns ${spawnedCalls.length} outbound calls sharing ${lookupKey} output.`,
+      response_json: responseJson,
+      spawned_calls: spawnedCalls,
+      fields_to_add: fieldsToAdd,
+    });
+  }
+
+  const singleData = {};
+  commonFields.forEach((f) => {
+    if (/phone|mobile|tel/.test(f)) singleData[f] = '9820411890';
+    else if (/email/.test(f)) singleData[f] = 'dispatch@bharuchpack.example';
+    else if (/supplier_name|vendor_name|name/.test(f)) singleData[f] = 'Bharuch Packagers Pvt Ltd';
+    else if (/kam/.test(f)) singleData[f] = 'Priya Nair';
+    else singleData[f] = `Enriched ${f}`;
+  });
+  const fieldsToAdd = commonFields.map((key) => ({
+    key,
+    type: guessFieldType(key, singleData[key] || ''),
+    sample: String(singleData[key] ?? ''),
+    share_on_call: true,
+    allow_empty: false,
+  }));
+  json(res, 200, {
+    ok: true,
+    status_code: 200,
+    latency_ms: 96,
+    mode: 'single',
+    webhook_url: cfg.webhook_url || 'https://erp.example.com/api/echo/enrich-supplier',
+    summary: `1 uploaded row (${lookupVal}) -> enriched ${commonFields.length} field(s) -> 1 outbound call.`,
+    response_json: { [lookupKey]: lookupVal, ...singleData },
+    spawned_calls: [{ call_seq: 1, [lookupKey]: lookupVal, ...singleData }],
+    fields_to_add: fieldsToAdd,
+  });
+});
+
+on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
+  const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
+  const side = body?.side === 'output' ? 'output' : 'input';
+  const cfg = body || {};
+  const mode = cfg.mode || 'none';
+  if (mode === 'none') {
+    return json(res, 200, {
+      ok: true,
+      side,
+      mode: 'none',
+      summary: 'Pass-through enabled — Echo reads/writes the spreadsheet directly with no converter transform.',
+      preview_rows: [],
+    });
+  }
+  if (side === 'input') {
+    const isPi = mode === 'builtin' || /pi_open_lines/.test(cfg.preset || '');
+    return json(res, 200, {
+      ok: true,
+      side: 'input',
+      mode,
+      preset: cfg.preset || '',
+      latency_ms: mode === 'webhook' ? 210 : 48,
+      source_shape: isPi ? 'PI Open PO Lines workbook (26 columns, 1 row per schedule line)' : 'Custom ERP raw workbook via webhook',
+      target_shape: 'Echo Campaign_Calls (Single-Row-Single-Call: up to 8 lines/call + lines_payload_json)',
+      summary: isPi
+        ? 'Converted 18 raw PO schedule lines across 2 suppliers into 3 single-row call records (max 8 lines per call).'
+        : `Webhook ${cfg.webhook_url || ''} normalized 12 uploaded rows into 4 Echo-compatible call rows.`,
+      stats: isPi ? { source_rows: 18, calls_generated: 3, max_lines_per_call: 8 } : { source_rows: 12, calls_generated: 4, max_lines_per_call: 6 },
+      preview_rows: isPi
+        ? [
+            { call_batch_id: 'PI_B01_S101', supplier_code: 'S10042', supplier_name: 'Signode India Ltd', phone_number: '9820411890', lines_in_call: 6, call_sequence: '1 of 1' },
+            { call_batch_id: 'PI_B02_S109_1', supplier_code: 'S10089', supplier_name: 'Polyfab Containers', phone_number: '9819220410', lines_in_call: 8, call_sequence: '1 of 2' },
+            { call_batch_id: 'PI_B02_S109_2', supplier_code: 'S10089', supplier_name: 'Polyfab Containers', phone_number: '9819220410', lines_in_call: 4, call_sequence: '2 of 2' },
+          ]
+        : [
+            { call_id: 'ROW_01', contact_name: 'Ramesh Verma', phone_number: '9820112233', mapped_fields: 6 },
+            { call_id: 'ROW_02', contact_name: 'Suresh Iyer', phone_number: '9811445566', mapped_fields: 6 },
+          ],
+    });
+  }
+  const isPiOut = mode === 'builtin' || /pi_call_results/.test(cfg.preset || '');
+  json(res, 200, {
+    ok: true,
+    side: 'output',
+    mode,
+    preset: cfg.preset || '',
+    latency_ms: mode === 'webhook' ? 245 : 64,
+    source_shape: 'Echo Call_Results (1 row per call + line_outcomes_json)',
+    target_shape: isPiOut ? '4_PI_Final_Output_Campaign_Result.xlsx (7 sheets, 60 columns)' : 'Custom ERP / client report workbook via webhook',
+    summary: isPiOut
+      ? 'Unpacked 3 call results (18 PO lines) into PI SOW v1.2 7-sheet, 60-column workbook (including Escalations & Consolidated Line Output).'
+      : `Webhook ${cfg.webhook_url || ''} formatted 4 call results into client target workbook.`,
+    stats: isPiOut ? { calls_in: 3, lines_unpacked: 18, sheets_generated: 7, total_columns: 60 } : { calls_in: 4, rows_exported: 12, sheets_generated: 2, total_columns: 18 },
+    sheets: isPiOut ? ['Executive Summary', 'Campaign Summary', 'Escalations & Risks', 'Call Audit Trail', 'Consolidated Line Output', 'Unanswered & Retries', 'Raw Transcripts'] : ['Summary', 'Detailed Results'],
+    preview_rows: isPiOut
+      ? [
+          { po_line_key: '45001129-10', supplier_name: 'Signode India Ltd', call_status: 'Confirmed on Schedule', promised_dispatch_date: '05/12/2026', qty_confirmed: 500, sheet_target: 'Consolidated Line Output' },
+          { po_line_key: '45001130-20', supplier_name: 'Polyfab Containers', call_status: 'Escalated — Delay > 7d', promised_dispatch_date: '14/12/2026', qty_confirmed: 250, sheet_target: 'Escalations & Risks' },
+        ]
+      : [
+          { reference_id: 'ROW_01', status: 'Confirmed', updated_at: new Date().toISOString().slice(0, 10) },
+          { reference_id: 'ROW_02', status: 'Callback Requested', updated_at: new Date().toISOString().slice(0, 10) },
+        ],
+  });
+});
+
 const KB_LIMITS = { file: ['files', 25, 'Files & connected sources'], text: ['texts', 50, 'Text snippets'], url: ['urls', 200, 'URLs'] };
 function bumpKbUsage(a, kind) {
   agentDefaults(a);
