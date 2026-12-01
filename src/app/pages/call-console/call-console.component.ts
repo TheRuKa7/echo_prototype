@@ -551,10 +551,35 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
       .map((v: any) => v.key);
   }
 
+  private resolvePhoneFromLookup(cols?: any[]): string {
+    const phoneCol = cols?.find((c) => c.type === 'phone' || /phone|mobile/i.test(String(c.key || '')));
+    if (phoneCol?.sample) return String(phoneCol.sample).replace(/^\+91/, '');
+    const phoneVar = this.inputVars().find((v: any) => v.type === 'phone' || /phone|mobile/i.test(String(v.key || '')));
+    if (phoneVar?.sample) return String(phoneVar.sample).replace(/^\+91/, '');
+    const enrich = this.currentAgent()?.data_enrichment;
+    if (!enrich?.enabled) return '';
+    const lk = String(enrich.lookup_key || 'supplier_id');
+    const colHit = cols?.find((c) => String(c.key || '').toLowerCase() === lk.toLowerCase())?.sample;
+    const raw = String(this.inputValues[lk] || colHit || enrich.sample_lookup_value || '').trim();
+    if (!raw) return '';
+    const digits = raw.replace(/\D/g, '');
+    let tail = '';
+    if (digits.length >= 5) tail = digits.slice(-5);
+    else if (digits.length > 0) tail = digits.padStart(5, '0');
+    else {
+      let h = 0;
+      for (let i = 0; i < raw.length; i += 1) h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+      tail = String(h % 100000).padStart(5, '0');
+    }
+    return `98111${tail}`;
+  }
+
   fillSamples(): void {
     for (const v of this.inputVars()) if (v.sample) this.inputValues[v.key] = v.sample;
-    const phoneVar = this.inputVars().find((v: any) => v.type === 'phone' || /phone|mobile/i.test(String(v.key || '')));
-    if (phoneVar?.sample && !this.phoneRaw.trim()) this.phoneRaw = String(phoneVar.sample).replace(/^\+91/, '');
+    if (!this.phoneRaw.trim()) {
+      const enriched = this.resolvePhoneFromLookup();
+      if (enriched) this.phoneRaw = enriched;
+    }
   }
   clearInputs(): void { this.inputValues = {}; this.sheetStatus.set(''); }
 
@@ -599,8 +624,10 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
           filled += 1;
         }
       }
-      const phoneCol = cols.find((c) => c.type === 'phone' || /phone|mobile/i.test(String(c.key || '')));
-      if (phoneCol?.sample && !this.phoneRaw.trim()) this.phoneRaw = String(phoneCol.sample).replace(/^\+91/, '');
+      if (!this.phoneRaw.trim()) {
+        const enriched = this.resolvePhoneFromLookup(cols);
+        if (enriched) this.phoneRaw = enriched;
+      }
       this.sheetStatus.set(`Loaded ${filled} of ${this.inputVars().length} fields from ${r.file || file.name}.`);
     } catch (e: any) {
       this.error.set(`Could not read sheet: ${e?.message || 'invalid file'}`);

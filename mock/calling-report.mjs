@@ -842,7 +842,17 @@ export function buildDummyRow(inputs = [], isPi = false) {
     item_details: 'BEARING SKF 6205, VALVE PN16 DN20',
     po_date: '28/10/2026',
     target_dispatch_date: '15/11/2026',
+    supplier_name: '[SAMPLE DUMMY ROW — DO NOT CALL]',
     supplier_id: '100001',
+    spo_id: '1953999',
+    spo_item_id: '1953999-01',
+    'Customer Order Qty': '10',
+    PO_Pending_Qty: '10',
+    Supplier_PO_YM: '2026-10',
+    'No of time date changed': '0',
+    PO_Item_Status_Value: 'ACCEPTANCE_PENDING',
+    Supp_portal_status: 'No Action',
+    uom: 'NOS',
   };
   return Object.fromEntries(inputs.map((k) => [k, sample[k] ?? (isDateKey(k) ? '28/10/2026' : /phone|mobile/i.test(k) ? '9999900000' : /count|qty/i.test(k) ? '1' : `Sample ${k}`)]));
 }
@@ -854,11 +864,13 @@ export function presentSheet(items) {
     let status = 'ok';
     let issue = '';
     if (dummy) { status = 'dummy'; issue = 'Sample dummy row — not called. Remove it with one click, or leave it.'; }
+    else if (it.skipped_reason) { status = 'skipped'; issue = String(it.skipped_reason); }
     else if (it.bad) { status = 'bad'; issue = String(it.bad); }
     else if (it.test) { status = 'test'; issue = 'Internal test number — counted separately, not dialled as a supplier.'; }
     else if (check.warnings?.length) { status = 'warn'; issue = check.warnings.map((w) => w.note).join('; '); }
     else if (check.fixes?.length) { status = 'fixed'; issue = check.fixes.map((f) => f.note).join('; '); }
     const practice = check.best_practice
+      || (status === 'skipped' ? 'Non-acceptance rows are automatically filtered out and kept in Results.' : '')
       || (status === 'bad' && /phone|number/i.test(issue) ? 'Best practice: use the supplier contact\'s 10-digit mobile, digits only.' : '')
       || (status === 'bad' ? 'Best practice: fix this value, or continue. This row will not be called.' : 'Row passes all format checks.');
     return { row: it.row, is_dummy: dummy, cells: it.cells || {}, status, issue, best_practice: practice };
@@ -892,6 +904,7 @@ export function agentTips(agentLabel, inputs) {
   const dates = inputs.filter(isDateKey); if (dates.length) tips.push(`Dates (${dates.join(', ')}) as DD/MM/YYYY. A date that is not a real day stops the row.`);
   const lists = inputs.filter((k) => isPoKey(k) || /count|details|items/i.test(k)); if (lists.length) tips.push(`Several POs in one row are fine: separate values in ${lists.join(', ')} with commas, no comma at the end, the same order in each column.`);
   if (inputs.includes('contact_phone')) tips.push("contact_phone is required on every row: the supplier's 10-digit mobile. It is the number called, and it ties each call to this row's POs and items in the reports.");
+  else if (inputs.includes('supplier_id')) tips.push('supplier_id is used to enrich supplier contact phone numbers automatically. Non-acceptance rows (e.g. PICKUP_DONE / already accepted on portal) are filtered out by default.');
   tips.push('One supplier contact per row. Our own numbers are counted as internal tests, not called as suppliers.');
   return { title: `Before you fill ${agentLabel}'s template`, lines: tips, source: 'From this agent\'s template (demo stand-in for the AI note).' };
 }

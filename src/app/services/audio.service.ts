@@ -49,8 +49,8 @@ export class AudioService {
     this.logEvent('session.connected', sid);
     this.startTimer();
     const who = opts.context['contact_name'] || opts.context['contact_person'] || opts.context['supplier_name'] || 'there';
-    const po = opts.context['po_numbers_csv'] || opts.context['po_number'] || opts.context['po_numbers'] || '';
-    const item = opts.context['item'] || opts.context['item_details'] || opts.context['item_summary'] || '';
+    const po = opts.context['po_numbers_csv'] || opts.context['po_number'] || opts.context['po_numbers'] || opts.context['spo_id'] || '';
+    const item = opts.context['item'] || opts.context['item_details'] || opts.context['item_summary'] || opts.context['MSN_Description'] || '';
     const say = (ms: number, role: 'user' | 'agent', text: string) =>
       this.demoTimers.push(setTimeout(() => this.turns.update((t) => [...t, { role, text }]), ms));
     say(700, 'agent', `Namaste ${who}, main ${opts.agentLabel} bol rahi hoon. ${po ? `Aapke PO ${po}${item ? ` (${item})` : ''} ke dispatch schedule ke liye call kiya hai — ` : ''}kya aap abhi baat kar sakte hain?`);
@@ -64,14 +64,19 @@ export class AudioService {
         if (v.key === 'call_result') out[v.key] = 'completed';
         else if (v.key === 'call_status') out[v.key] = 'Connected / Live Conversation';
         else if (v.key === 'contact_reached') out[v.key] = who;
-        else if (v.key === 'call_summary' || v.key === 'agent_remarks' || v.key === 'detailed_remarks') {
-          out[v.key] = `${who} confirmed PO ${poFirst}${item ? ` (${item})` : ''} for ${nextWeek}.`;
+        else if (v.key === 'outcome_status') out[v.key] = 'Accepted';
+        else if (v.key === 'follow_up_required') out[v.key] = 'No';
+        else if (v.key === 'accepted') out[v.key] = 'Yes';
+        else if (v.key === 'rejected') out[v.key] = 'No';
+        else if (v.key === 'accept_schedule') out[v.key] = opts.context['target_pickup_date'] || nextWeek;
+        else if (v.key === 'summary' || v.key === 'call_summary' || v.key === 'agent_remarks' || v.key === 'detailed_remarks') {
+          out[v.key] = `${who} confirmed PO ${poFirst}${item ? ` (${item})` : ''} for ${opts.context['target_pickup_date'] || nextWeek}.`;
         } else if (v.key === 'po_outcomes_json') {
           out[v.key] = JSON.stringify([{ spo_id: poFirst, po_status: 'Accepted', confirmed_schedule: nextWeek, followup_needed: 'No' }]);
         } else if (v.key === 'line_outcomes_json') {
           out[v.key] = JSON.stringify([{ orig_row_idx: 1, po_number: poFirst, dispatch_status: 'scheduled', committed_schedule_out: `${nextWeek}:100` }]);
         } else if (v.type === 'list') {
-          out[v.key] = [{ row: 1, po_number: poFirst, spo_id: poFirst, status: 'Accepted', confirmed_schedule: nextWeek }];
+          out[v.key] = [{ row: 1, po_number: poFirst, spo_id: poFirst, outcome_status: 'Accepted', accepted: 'Yes', rejected: 'No', follow_up_required: 'No', accept_schedule: opts.context['target_pickup_date'] || nextWeek }];
         } else if (v.type === 'enum' && Array.isArray(v.options) && v.options.length) {
           out[v.key] = v.options[0];
         } else if (v.type === 'date') {

@@ -920,6 +920,34 @@ function promptFrom(a, sections) {
 
 // ── Rows and grouping (PRD-ECHO-19 section 4) ────────────────────────────────
 const phoneKeyOf = (a) => a?.input_variables.find((v) => v.type === 'phone')?.key;
+const COMPLETED_OMT_ITEM_STATUSES = new Set(['PICKUP_DONE', 'CANCELLED', 'CANCELED', 'CLOSED', 'DELIVERED', 'SHORT_CLOSED']);
+function enrichPhoneForLookup(val) {
+  const raw = String(val ?? '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  let tail = '';
+  if (digits.length >= 5) tail = digits.slice(-5);
+  else if (digits.length > 0) tail = digits.padStart(5, '0');
+  else {
+    let h = 0;
+    for (const ch of raw) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    tail = String(h % 100000).padStart(5, '0');
+  }
+  return `98111${tail}`;
+}
+function skipReasonForRow(a, ctx) {
+  if (!planOf(a).acceptance_only) return null;
+  const itemStatus = String(ctx?.PO_Item_Status_Value || '').trim().toUpperCase();
+  const portalStatus = String(ctx?.Supp_portal_status || '').trim().toLowerCase();
+  if (COMPLETED_OMT_ITEM_STATUSES.has(itemStatus)) {
+    return `Filtered out: completed/closed PO (${itemStatus})`;
+  }
+  const isAcceptance = portalStatus === 'no action' || portalStatus === 'pending' || portalStatus === '' || itemStatus === 'ACCEPTANCE_PENDING';
+  if (!isAcceptance) {
+    return `Filtered out: not an acceptance call (Supp_portal_status=${ctx?.Supp_portal_status || 'N/A'}, PO_Item_Status_Value=${ctx?.PO_Item_Status_Value || 'N/A'})`;
+  }
+  return null;
+}
 function rowColumns(a) {
   const plan = planOf(a);
   if (plan.mode !== 'group') return [];
@@ -936,9 +964,19 @@ const answersKey = (a) => planOf(a).answers_key || a?.output_variables.find((x) 
 function callOutputs(a, o) { const k = answersKey(a); return Object.fromEntries(Object.entries(o || {}).filter(([x, v]) => x !== k && !Array.isArray(v))); }
 function fileRow(a, ctx, n) {
   const pk = phoneKeyOf(a);
-  const phone = String(ctx[pk] || '').replace(/\D/g, '').slice(-10);
-  const bad = phone.length !== 10 ? `${pk || 'phone'} "${ctx[pk] || ''}" is not a valid number` : null;
-  return { row: n, ctx, phone, bad };
+  if (pk) {
+    const phone = String(ctx[pk] || '').replace(/\D/g, '').slice(-10);
+    const bad = phone.length !== 10 ? `${pk || 'phone'} "${ctx[pk] || ''}" is not a valid number` : null;
+    return { row: n, ctx, phone, bad };
+  }
+  if (a?.data_enrichment?.enabled) {
+    const lk = a.data_enrichment.lookup_key || 'supplier_id';
+    const lv = String(ctx[lk] || '').trim();
+    const phone = enrichPhoneForLookup(lv);
+    const bad = phone.length !== 10 ? `${lk} is missing (required to enrich supplier phone)` : null;
+    return { row: n, ctx, phone, bad, enriched_phone: !!phone };
+  }
+  return { row: n, ctx, phone: '', bad: 'phone is missing' };
 }
 const toSortable = (v) => { const s = String(v ?? '').trim(); const d = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s); if (d) return `${d[3]}-${d[2]}-${d[1]}`; return s !== '' && !isNaN(Number(s)) ? Number(s) : s; };
 function groupRows(a, rows) {
@@ -984,15 +1022,25 @@ function rowsOf(a, x) {
   const list = Array.isArray(x.outputs?.[answersKey(a)]) ? x.outputs[answersKey(a)] : [];
   return (x.items || []).map((it) => ({ ...it, answer: list.find((e) => Number(e.row) === it.n) || null }));
 }
+const STATIC_GROUP_SAMPLE_KEYS = new Set([
+  'PO_Item_Status_Value', 'Supp_portal_status', 'Supplier_PO_YM', 'PO_Type_Value',
+  'is_cpt_flag', 'uom', 'omt_status', 'omt_bucket', 'EMS_item_Status_Value', 'SPO_Credit_Type',
+]);
 function templateRows(a) {
   const keys = a.input_variables.map((v) => v.key);
   const sample = a.input_variables.map((v) => v.sample ?? '');
   if (planOf(a).mode !== 'group') return [keys, sample];
   const rowCols = rowColumns(a);
   return [keys, ...[1, 2, 3].map((n) => a.input_variables.map((v) => {
-    if (!rowCols.includes(v.key) || n === 1) return v.sample ?? '';
-    if (v.type === 'date' || v.type === 'number') return v.sample ?? '';
-    return `${v.sample ?? ''} (${n})`;
+    const val = v.sample ?? '';
+    if (!rowCols.includes(v.key) || n === 1 || val === '') return val;
+    if (v.key === 'spo_id' && /^\d+$/.test(val)) return String(Number(val) + n - 1);
+    if (v.key === 'spo_item_id') {
+      const m = /^(\d+)(-\d+)$/.exec(val);
+      if (m) return `${Number(m[1]) + n - 1}${m[2]}`;
+    }
+    if (v.type === 'date' || v.type === 'number' || STATIC_GROUP_SAMPLE_KEYS.has(v.key)) return val;
+    return `${val} (${n})`;
   }))];
 }
 /** Mock answers for a grouped call: one entry per row, the last rows left uncovered when the call ran long. */
@@ -1003,6 +1051,57 @@ function fakeGroupAnswers(a, x, seed) {
   const pick = (arr) => arr[(h = (h * 1103515245 + 12345) >>> 0) % arr.length];
   const covered = Math.max(1, x.items.length - (x.items.length > 3 ? 1 : 0));
   const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  if (a?.key === 'saaniya3_0_post_po_acceptance') {
+    const entries = x.items.map((it) => {
+      const spo = String(it.values.spo_id || '');
+      const itemId = String(it.values.spo_item_id || '');
+      if (it.n > covered) {
+        return {
+          row: it.n, spo_id: spo, spo_item_id: itemId,
+          outcome_status: 'Needs Time / Callback', follow_up_required: 'Yes',
+          accepted: 'No', rejected: 'No', reject_reason: 'Not covered before call end',
+          accept_schedule: '', summary: `PO ${spo} not covered before call ended; follow-up scheduled.`,
+        };
+      }
+      const outcome = pick(['Accepted', 'Accepted', 'Accepted - Delayed', 'Rejected', 'Already Accepted', 'Blocker / On Hold']);
+      const accepted = outcome === 'Accepted' || outcome === 'Accepted - Delayed' || outcome === 'Already Accepted' ? 'Yes' : 'No';
+      const rejected = outcome === 'Rejected' ? 'Yes' : 'No';
+      const followUp = outcome === 'Accepted' || outcome === 'Already Accepted' ? 'No' : 'Yes';
+      const sched = accepted === 'Yes' ? (outcome === 'Accepted - Delayed' ? day(8) : (it.values.target_pickup_date || day(5))) : '';
+      const reason = outcome === 'Accepted - Delayed'
+        ? 'Raw material transit lead time +4 days'
+        : outcome === 'Rejected'
+          ? 'Commercial rate / MOQ mismatch'
+          : outcome === 'Blocker / On Hold'
+            ? (it.values.QC_Hold_Remark || it.values.clarification_to_SRE || 'Pending SRE / drawing clarification')
+            : '';
+      return {
+        row: it.n, spo_id: spo, spo_item_id: itemId,
+        outcome_status: outcome, follow_up_required: followUp,
+        accepted, rejected, reject_reason: reason, accept_schedule: sched,
+        summary: `PO ${spo} (${it.values.MSN_Description || 'item'}): ${outcome}${sched ? ` for ${sched}` : ''}${reason ? ` — ${reason}` : ''}.`,
+      };
+    });
+    const anyAcc = entries.some((e) => e.accepted === 'Yes');
+    const allAcc = entries.every((e) => e.accepted === 'Yes');
+    const anyRej = entries.some((e) => e.rejected === 'Yes');
+    const allRej = entries.every((e) => e.rejected === 'Yes');
+    const anyFu = entries.some((e) => e.follow_up_required === 'Yes');
+    const firstSched = entries.find((e) => e.accept_schedule)?.accept_schedule || '';
+    const reasons = [...new Set(entries.map((e) => e.reject_reason).filter(Boolean))];
+    return {
+      summary: `${x.name || 'Supplier'} discussed ${covered} of ${entries.length} pending PO row(s): ${entries.map((e) => `${e.spo_id} (${e.outcome_status})`).join('; ')}.`,
+      call_status: 'Connected / Live Conversation',
+      status_reason: '',
+      outcome_status: entries[0]?.outcome_status || 'Accepted',
+      follow_up_required: anyFu ? 'Yes' : 'No',
+      accepted: allAcc ? 'Yes' : anyAcc ? 'Partial' : 'No',
+      rejected: allRej ? 'Yes' : anyRej ? 'Partial' : 'No',
+      reject_reason: reasons.join('; '),
+      accept_schedule: firstSched,
+      [key]: entries,
+    };
+  }
   const entries = x.items.map((it) => {
     if (it.n > covered) return { row: it.n, ...Object.fromEntries((v.fields || []).filter((f) => f.type === 'enum' && f.options?.includes('not_covered')).map((f) => [f.key, 'not_covered'])) };
     const e = { row: it.n };
@@ -1175,18 +1274,26 @@ function schemaOutputsFor(a, context = {}, base = {}) {
   const contact = context.contact_name || context.contact_person || context.supplier_name || 'Vendor Representative';
   const supplier = context.supplier_name || 'Supplier';
   const po = context.po_number || context.po_numbers_csv || context.po_numbers || context.spo_id || '45000101';
-  const item = context.item || context.item_details || context.item_summary || 'Order items';
+  const poFirst = String(po).split(',')[0].trim();
+  const poItem = context.spo_item_id || `${poFirst}-01`;
+  const item = context.item || context.item_details || context.item_summary || context.MSN_Description || 'Order items';
   const nextWeek = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
   for (const v of a?.output_variables || []) {
     if (out[v.key] !== undefined && out[v.key] !== '') continue;
     if (v.key === 'call_result') out[v.key] = 'completed';
     else if (v.key === 'call_status') out[v.key] = 'Connected / Live Conversation';
     else if (v.key === 'contact_reached') out[v.key] = contact;
-    else if (v.key === 'call_summary' || v.key === 'agent_remarks' || v.key === 'detailed_remarks') {
-      out[v.key] = `${contact} (${supplier}) confirmed PO ${po} (${item}) for dispatch on ${nextWeek}.`;
+    else if (v.key === 'outcome_status') out[v.key] = 'Accepted';
+    else if (v.key === 'follow_up_required') out[v.key] = 'No';
+    else if (v.key === 'accepted') out[v.key] = 'Yes';
+    else if (v.key === 'rejected') out[v.key] = 'No';
+    else if (v.key === 'reject_reason' || v.key === 'status_reason' || v.key === 'callback_date') out[v.key] = '';
+    else if (v.key === 'accept_schedule') out[v.key] = context.target_pickup_date || nextWeek;
+    else if (v.key === 'summary' || v.key === 'call_summary' || v.key === 'agent_remarks' || v.key === 'detailed_remarks') {
+      out[v.key] = `${contact} (${supplier}) confirmed PO ${po} (${item}) for dispatch on ${context.target_pickup_date || nextWeek}.`;
     } else if (v.key === 'po_outcomes_json') {
       out[v.key] = JSON.stringify([{
-        spo_id: String(po).split(',')[0].trim(),
+        spo_id: poFirst,
         po_status: 'Accepted',
         confirmed_schedule: nextWeek,
         reason_or_blocker: '',
@@ -1197,15 +1304,27 @@ function schemaOutputsFor(a, context = {}, base = {}) {
     } else if (v.key === 'line_outcomes_json') {
       out[v.key] = JSON.stringify([{
         orig_row_idx: 1,
-        po_number: String(po).split(',')[0].trim(),
+        po_number: poFirst,
         dispatch_status: 'scheduled',
         committed_schedule_out: `${nextWeek}:100`,
         agent_remarks: `Confirmed PO ${po} for ${nextWeek}.`,
       }]);
     } else if (v.type === 'list') {
       out[v.key] = [{
-        ...(v.fields?.some((f) => f.key === 'spo_id') ? { spo_id: String(po).split(',')[0].trim(), po_status: 'Accepted', confirmed_schedule: nextWeek } : {}),
-        ...(v.fields?.some((f) => f.key === 'row') ? { row: 1, po_number: String(po).split(',')[0].trim(), dispatch_status: 'scheduled', committed_schedule_out: `${nextWeek}:100` } : {}),
+        ...(v.fields?.some((f) => f.key === 'outcome_status') ? {
+          row: 1,
+          spo_id: poFirst,
+          spo_item_id: poItem,
+          outcome_status: 'Accepted',
+          follow_up_required: 'No',
+          accepted: 'Yes',
+          rejected: 'No',
+          reject_reason: '',
+          accept_schedule: context.target_pickup_date || nextWeek,
+          summary: `Confirmed PO ${poFirst} (${item}) for dispatch on ${context.target_pickup_date || nextWeek}.`,
+        } : {}),
+        ...(v.fields?.some((f) => f.key === 'po_status') ? { spo_id: poFirst, po_status: 'Accepted', confirmed_schedule: nextWeek } : {}),
+        ...(v.fields?.some((f) => f.key === 'row' && !v.fields?.some((x) => x.key === 'outcome_status')) ? { row: 1, po_number: poFirst, dispatch_status: 'scheduled', committed_schedule_out: `${nextWeek}:100` } : {}),
       }];
     } else if (v.type === 'enum' && Array.isArray(v.options) && v.options.length) {
       out[v.key] = v.options[0];
@@ -1215,8 +1334,6 @@ function schemaOutputsFor(a, context = {}, base = {}) {
       out[v.key] = 1;
     } else if (v.type === 'date') {
       out[v.key] = nextWeek;
-    } else if (v.key === 'status_reason' || v.key === 'callback_date') {
-      out[v.key] = '';
     } else if (v.required) {
       out[v.key] = `Confirmed (${nextWeek})`;
     }
@@ -1232,9 +1349,9 @@ function startConsoleCall(body, org = 'org_moglix') {
   const context = { ...(body.context || {}) };
   const agentFirst = a?.label?.split(' ')[0] || 'Echo';
   const who = context.contact_name || context.contact_person || context.supplier_name || 'sir';
-  const orgLabel = context.plant_names || context.plant_name || context.plant || 'Moglix procurement team';
-  const poLabel = context.po_numbers_csv || context.po_number || context.po_numbers || 'your open PO';
-  const itemLabel = context.item || context.item_details || context.item_summary || 'the scheduled items';
+  const orgLabel = context.plant_names || context.plant_name || context.Plant_Name || context.plant || 'Moglix procurement team';
+  const poLabel = context.po_numbers_csv || context.po_number || context.po_numbers || context.spo_id || 'your open PO';
+  const itemLabel = context.item || context.item_details || context.item_summary || context.MSN_Description || 'the scheduled items';
 
   let script;
   if (donor?.events?.some((e) => e.kind?.endsWith('_TURN'))) {
@@ -1345,9 +1462,9 @@ function proposeMapping(agent, headers) {
     if (index < 0 && i < headers.length && !headers[i]) { index = i; matched_by = 'position'; }
     return {
       column: v.key, index: index >= 0 ? index : null, header: index >= 0 ? headers[index] : null, matched_by: matched_by || null,
-      required: v.type === 'phone' || v.key === agent.primary_id_key,
-      optional: !!v.optional,
-      role: v.type === 'phone' ? 'dial' : v.key === agent.primary_id_key ? 'primary_id' : null,
+      required: v.type === 'phone' || v.key === agent.primary_id_key || (agent.data_enrichment?.enabled && v.key === agent.data_enrichment?.lookup_key && !phoneKeyOf(agent)),
+      optional: !!(v.optional || v.allow_empty),
+      role: v.type === 'phone' ? 'dial' : (agent.data_enrichment?.enabled && v.key === agent.data_enrichment?.lookup_key && !phoneKeyOf(agent)) ? 'enrich_phone' : v.key === agent.primary_id_key ? 'primary_id' : null,
     };
   });
 }
@@ -1690,24 +1807,36 @@ on('GET', '/api/report/new-campaign/template.xlsx', ({ res, q }) => { const a = 
 function newCampaignRows(a, form) {
   const table = readTable(form.file.filename || 'f.xlsx', form.file.content); const [headers, ...data] = table; const proposal = proposeMapping(a, headers);
   const org = a?.org_id || 'org_moglix';
-  // The upload check fixes what it can (extra commas, stray quotes), warns on a PO listed twice, and stops only rows it cannot call.
+  // The upload check fixes what it can (extra commas, stray quotes), warns on a PO listed twice, filters out non-scope rows (e.g. non-acceptance on Saaniya), and stops only rows it cannot call.
   const rows = data.filter((r) => r.some((v) => String(v ?? '').trim())).map((r, i) => {
     const check = checkUploadRow(Object.fromEntries(proposal.filter((m) => m.index !== null).map((m) => [m.column, String(r[m.index] ?? '').trim()])));
-    const x = fileRow(a, check.ctx, i + 1); if (!x.bad && check.error) x.bad = check.error.note;
-    const dn = x.bad ? null : onDnc(x.ctx[phoneKeyOf(a)] || x.phone, org); if (dn) x.bad = `On your do-not-call list: ${dn.reason}`;
-    const reg = x.bad ? null : registerCheck(x.ctx[phoneKeyOf(a)] || x.phone, org).hit;
-    if (reg?.action === 'block') { x.bad = reg.note; check.error = { kind: 'register', field: 'phone', note: reg.note }; } else if (reg) check.warnings.push({ kind: 'register', field: 'phone', note: reg.note });
-    if (x.bad && !check.error) check.error = { kind: 'phone', field: 'phone', note: x.bad }; return { ...x, check };
+    const skipped_reason = check.is_dummy ? null : skipReasonForRow(a, check.ctx);
+    const x = fileRow(a, check.ctx, i + 1);
+    if (skipped_reason) {
+      x.skipped_reason = skipped_reason;
+      x.bad = null;
+    } else {
+      if (!x.bad && check.error) x.bad = check.error.note;
+      const dn = x.bad ? null : onDnc(x.ctx[phoneKeyOf(a)] || x.phone, org); if (dn) x.bad = `On your do-not-call list: ${dn.reason}`;
+      const reg = x.bad ? null : registerCheck(x.ctx[phoneKeyOf(a)] || x.phone, org).hit;
+      if (reg?.action === 'block') { x.bad = reg.note; check.error = { kind: 'register', field: 'phone', note: reg.note }; } else if (reg) check.warnings.push({ kind: 'register', field: 'phone', note: reg.note });
+      if (x.bad && !check.error) check.error = { kind: 'phone', field: 'phone', note: x.bad };
+    }
+    return { ...x, check };
   });
   return { headers, proposal, rows };
 }
 function sheetFor(a, r, filename, injectDummy = true) {
   const org = a?.org_id || 'org_moglix';
   const testNums = testNumbersOf(org);
-  const seen = new Set(); const bad = []; let tests = 0, dummies = 0;
+  const seen = new Set(); const bad = []; const skipped = []; let tests = 0, dummies = 0;
   const isGrouped = planOf(a).mode === 'group';
   for (const x of r.rows) {
     if (x.check?.is_dummy) { dummies += 1; continue; }
+    if (x.skipped_reason) {
+      skipped.push({ row: x.row + 1, reason: x.skipped_reason, supplier_id: x.ctx?.supplier_id || '', spo_id: x.ctx?.spo_id || '' });
+      continue;
+    }
     const why = x.bad || (!isGrouped && seen.has(x.phone) ? 'Same phone number as an earlier row' : null);
     if (why) { x.bad = why; bad.push({ row: x.row + 1, reason: why }); }
     else if (testNums.has(normalisePhone(x.phone))) { tests += 1; x.test = true; }
@@ -1715,7 +1844,8 @@ function sheetFor(a, r, filename, injectDummy = true) {
   }
   const columns = r.proposal.map((m) => ({ key: m.column, label: m.header || m.column }));
   const items = r.rows.map((x) => ({
-    row: x.row + 1, is_dummy: !!x.check?.is_dummy, bad: x.check?.is_dummy ? null : x.bad, test: !!x.test, check: x.check,
+    row: x.row + 1, is_dummy: !!x.check?.is_dummy, bad: x.check?.is_dummy || x.skipped_reason ? null : x.bad,
+    skipped_reason: x.skipped_reason || null, test: !!x.test, check: x.check,
     cells: Object.fromEntries(r.proposal.map((m) => [m.column, String(x.check?.ctx?.[m.column] ?? '')])),
   }));
   if (injectDummy && !items.some((i) => i.is_dummy)) {
@@ -1723,11 +1853,14 @@ function sheetFor(a, r, filename, injectDummy = true) {
     items.unshift({ row: 0, cells, check: checkUploadRow(cells), is_dummy: true, bad: null, test: false });
   }
   const live = r.rows.filter((x) => !x.check?.is_dummy);
-  return { file: filename, rows: live.length, will_dial: live.length - bad.length - tests, calls: groupRows(a, live.filter((x) => !x.bad)).length, bad, tests, dummies,
+  const active = live.filter((x) => !x.skipped_reason);
+  return { file: filename, rows: live.length, will_dial: active.length - bad.length - tests,
+    skipped: skipped.length, skipped_rows: skipped,
+    calls: groupRows(a, active.filter((x) => !x.bad)).length, bad, tests, dummies,
     matched: r.proposal.filter((m) => m.index !== null).map((m) => m.column), missing: r.proposal.filter((m) => m.index === null && !m.optional).map((m) => m.column), columns,
-    fixed: live.filter((x) => x.check?.fixes.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.fixes.map((f) => f.note) })),
-    warnings: live.filter((x) => x.check?.warnings.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.warnings.map((f) => f.note) })),
-    note: uploadNote(a.label, live.map((x) => x.check), live.length), countries: countriesOf(live.map((x) => x.ctx[phoneKeyOf(a)] || x.phone), org),
+    fixed: active.filter((x) => x.check?.fixes.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.fixes.map((f) => f.note) })),
+    warnings: active.filter((x) => x.check?.warnings.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.warnings.map((f) => f.note) })),
+    note: uploadNote(a.label, active.map((x) => x.check), live.length), countries: countriesOf(active.map((x) => x.ctx[phoneKeyOf(a)] || x.phone), org),
     ...presentSheet(items) };
 }
 on('POST', '/api/report/new-campaign/check', ({ res, q, req, raw }) => {
@@ -1780,17 +1913,36 @@ on('POST', '/api/report/new-campaign/start', ({ res, q, req, raw }) => {
   if (plan.later) { pendingStarts.push({ at: Date.parse(plan.est.starts_at), run: () => launchCampaign(a, form, r) }); return json(res, 200, { campaign_id: null, dialled: 0, scheduled: true, ...plan.est }); }
   json(res, 200, { ...launchCampaign(a, form, r), scheduled: false, ...plan.est });
 });
+function splitSkippedAndActive(rows) {
+  const live = rows.filter((x) => !x.check?.is_dummy);
+  const active = live.filter((x) => !x.skipped_reason);
+  const skipped = live.filter((x) => !!x.skipped_reason).map((x) => ({
+    row: x.row,
+    contact: x.ctx.supplier_name || x.ctx.contact_name || x.ctx.supplier_id || '',
+    reason: x.skipped_reason,
+    values: x.ctx,
+  }));
+  return { fileRowsCount: live.length, active, skipped };
+}
 function launchCampaign(a, form, r) {
   const c = { campaign_id: `${slug(a.label).replace(/_/g, '-')}-${randomUUID().slice(0, 8)}`, name: `${a.label} · ${form.file.filename}`, agent: a.key, org_id: a.org_id || 'org_moglix', provider: a.providers[0],
-    source: 'internal', direction: 'outbound', description: 'New campaign', created_at: nowIso(), created_by: signedInEmail, file_name: form.file.filename, uploaded_by: signedInEmail, contacts: [] };
-  c.file_rows = r.rows.length; c.contacts = markRepeats(a, groupRows(a, r.rows.filter((x) => !x.check?.is_dummy)).map((g) => contactFrom(a, g))); claimCampaign(c.campaign_id); campaigns.push(c);
+    source: 'internal', direction: 'outbound', description: 'New campaign', created_at: nowIso(), created_by: signedInEmail, file_name: form.file.filename, uploaded_by: signedInEmail, contacts: [], skipped_rows: [] };
+  const { fileRowsCount, active, skipped } = splitSkippedAndActive(r.rows);
+  c.file_rows = fileRowsCount;
+  c.skipped_rows = skipped;
+  c.contacts = markRepeats(a, groupRows(a, active).map((g) => contactFrom(a, g)));
+  claimCampaign(c.campaign_id); campaigns.push(c);
   return { campaign_id: c.campaign_id, dialled: dialCampaign(c) };
 }
 function dsStart(a, csv, filename) {
   const form = { file: { filename, content: Buffer.from(csv, 'utf8') } }; const r = newCampaignRows(a, form);
   const c = { campaign_id: `${slug(a.label).replace(/_/g, '-')}-${randomUUID().slice(0, 8)}`, name: `${a.label} · ${filename.replace(/\.csv$/, '')}`, agent: a.key, org_id: a.org_id || 'org_moglix', provider: a.providers[0],
-    source: 'data_source', direction: 'outbound', description: 'Scheduled from a data source', created_at: nowIso(), created_by: signedInEmail, file_name: filename.replace(/\.csv$/, ''), uploaded_by: signedInEmail, contacts: [] };
-  c.file_rows = r.rows.length; c.contacts = markRepeats(a, groupRows(a, r.rows.filter((x) => !x.check?.is_dummy)).map((g) => contactFrom(a, g))); claimCampaign(c.campaign_id); campaigns.push(c);
+    source: 'data_source', direction: 'outbound', description: 'Scheduled from a data source', created_at: nowIso(), created_by: signedInEmail, file_name: filename.replace(/\.csv$/, ''), uploaded_by: signedInEmail, contacts: [], skipped_rows: [] };
+  const { fileRowsCount, active, skipped } = splitSkippedAndActive(r.rows);
+  c.file_rows = fileRowsCount;
+  c.skipped_rows = skipped;
+  c.contacts = markRepeats(a, groupRows(a, active).map((g) => contactFrom(a, g)));
+  claimCampaign(c.campaign_id); campaigns.push(c);
   return { campaign_id: c.campaign_id, dialled: dialCampaign(c) };
 }
 // ── Agent data sources: connect a system, pick rows, group lines into calls, schedule runs (demo data) ──
@@ -2419,15 +2571,15 @@ on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
         mode,
         preset: cfg.preset || '',
         latency_ms: 52,
-        source_shape: '1_Saaniya_User_Input_Overall_OMT.xlsx (42 cols A..AP, 1 row per PO line item)',
-        target_shape: '2_Saaniya_System_Input_Single_Row_Single_Call.xlsx (Campaign_Calls, 19 cols grouped by call_type + supplier_id)',
-        summary: 'Converted 46 OMT line items into 9 single-row outbound calls across ACCEPTANCE (1a–1f incl. 12-PO bulk), CDD_15_DAY_FOLLOWUP, and LEAD_TIME_CALLING.',
-        stats: { source_rows: 46, calls_generated: 9, bulk_calls: 1 },
+        source_shape: '1_Saaniya_User_Input_Overall_OMT.xlsx (42 strict OMT cols A..AP, 1 row per PO line item)',
+        target_shape: 'Acceptance Calls Only (filtered non-acceptance/closed POs out, enriched phone by supplier_id, grouped per supplier)',
+        summary: 'Filtered 46 OMT rows: removed closed & non-acceptance suppliers, retained Acceptance POs and grouped by supplier_id.',
+        stats: { source_rows: 46, filtered_out: 14, acceptance_rows: 32, calls_generated: 6, bulk_calls: 1 },
         preview_rows: [
-          { call_batch_id: 'ACC_20101', call_type: 'ACCEPTANCE', case_subtype: '1a_SINGLE_PO', is_bulk_po: 'No', po_count: 1, line_item_count: 2 },
-          { call_batch_id: 'ACC_20106', call_type: 'ACCEPTANCE', case_subtype: '1f_BULK_PO', is_bulk_po: 'Yes', po_count: 12, line_item_count: 24 },
-          { call_batch_id: 'CDD_20107', call_type: 'CDD_15_DAY_FOLLOWUP', case_subtype: '2_CDD_15_DAY_FOLLOWUP', is_bulk_po: 'No', po_count: 2, line_item_count: 2 },
-          { call_batch_id: 'LTC_20108', call_type: 'LEAD_TIME_CALLING', case_subtype: '3_LEAD_TIME_CALLING', is_bulk_po: 'No', po_count: 2, line_item_count: 2 },
+          { supplier_id: '20101', spo_count: 1, Supp_portal_status: 'No Action', decision: 'ACCEPTANCE -> Dial' },
+          { supplier_id: '20106', spo_count: 12, Supp_portal_status: 'No Action', decision: 'ACCEPTANCE (Bulk Portal) -> Dial' },
+          { supplier_id: '20107', spo_count: 2, Supp_portal_status: 'Accepted', decision: 'Filtered out (Non-Acceptance)' },
+          { supplier_id: '20108', spo_count: 2, PO_Item_Status_Value: 'PICKUP_DONE', decision: 'Filtered out (Completed PO)' },
         ],
       });
     }
@@ -2463,15 +2615,15 @@ on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
       mode,
       preset: cfg.preset || '',
       latency_ms: 58,
-      source_shape: '3_Saaniya_System_Output_Single_Row_Single_Call.xlsx (9 Call_Results + po_outcomes_json)',
-      target_shape: '4_Saaniya_User_Output_Overall_OMT_Enriched.xlsx (Original A..AP untouched + AQ..BB AI cols + Dashboard)',
-      summary: 'Expanded 9 call results back to 46 original OMT rows (A..AP preserved, AQ..BB populated via (spo_id, spo_item_id) > spo_id > ALL precedence). Reachability: 100.0%, Pick-Up Rate: 88.89%.',
-      stats: { calls_in: 9, rows_enriched: 46, new_columns: 12, sheets_generated: 2 },
-      sheets: ['Overall (A..AP + AQ..BB)', 'Call_Summary_Dashboard'],
+      source_shape: 'Echo Call Results (Acceptance calls + skipped non-acceptance rows)',
+      target_shape: 'Overall OMT Output (42 original OMT cols + summary, call status, status reason, outcome status, follow up required, accepted, rejected, reject reason, accept schedule)',
+      summary: 'Expanded 6 Acceptance calls + 14 filtered rows back to all 46 OMT rows preserving columns A..AP plus all 9 required outcome columns.',
+      stats: { calls_in: 6, rows_enriched: 46, new_columns: 9, sheets_generated: 1 },
+      sheets: ['Results (42 OMT cols + 9 Outcome cols)'],
       preview_rows: [
-        { spo_id: '1953501', AI_Call_Type: 'ACCEPTANCE', AI_Case_Subtype: '1e_MULTI_PO_DIFF_DATES_DIFF_ITEMS', AI_PO_Status: 'Accepted', AI_Confirmed_Schedule: '2026-07-25' },
-        { spo_id: '1953611', AI_Call_Type: 'ACCEPTANCE', AI_Case_Subtype: '1f_BULK_PO', AI_PO_Status: 'Blocker / On Hold', AI_Confirmed_Schedule: '' },
-        { spo_id: '1953701', AI_Call_Type: 'CDD_15_DAY_FOLLOWUP', AI_Case_Subtype: '2_CDD_15_DAY_FOLLOWUP', AI_PO_Status: 'Already Dispatched', AI_Confirmed_Schedule: '2026-07-15' },
+        { spo_id: '1953501', 'call status': 'Connected / Live Conversation', 'outcome status': 'Accepted', 'follow up required': 'No', accepted: 'Yes', rejected: 'No', 'accept schedule': '2026-07-25' },
+        { spo_id: '1953611', 'call status': 'Connected / Live Conversation', 'outcome status': 'Rejected', 'follow up required': 'Yes', accepted: 'No', rejected: 'Yes', 'reject reason': 'MOQ mismatch' },
+        { spo_id: '1953701', 'call status': 'Filtered Out', 'outcome status': 'Not In Scope', 'follow up required': 'No', accepted: 'No', rejected: 'No' },
       ],
     });
   }
@@ -2665,15 +2817,27 @@ on('POST', '/api/campaigns/:id/upload', ({ res, p, q, req, raw: buf }) => {
   const proposal = proposeMapping(a, headers);
   if (q.get('dry_run') === 'true') {
     // What the file becomes: rows grouped into calls by the agent's Input file settings.
-    const rows = data.map((r, i) => fileRow(a, Object.fromEntries(proposal.filter((m) => m.index !== null).map((m) => [m.column, String(r[m.index] ?? '').trim()])), i + 1));
-    const groups = groupRows(a, rows);
+    const rows = data.map((r, i) => {
+      const ctx = Object.fromEntries(proposal.filter((m) => m.index !== null).map((m) => [m.column, String(r[m.index] ?? '').trim()]));
+      return { ...fileRow(a, ctx, i + 1), skipped_reason: skipReasonForRow(a, ctx) };
+    });
+    const active = rows.filter((x) => !x.skipped_reason);
+    const groups = groupRows(a, active);
     return json(res, 200, { mapping: proposal, sheet_headers: headers, sample_rows: data.slice(0, 5), parsed_rows: data.length,
+      skipped: rows.length - active.length,
       grouping: { mode: planOf(a).mode, group_by: planOf(a).group_by, calls: groups.length, biggest: Math.max(0, ...groups.map((g) => g.rows.length)), split: groups.filter((g) => g.parts > 1 && g.part === 1).length } });
   }
   const map = form.mapping ? JSON.parse(form.mapping) : Object.fromEntries(proposal.map((m) => [m.column, m.index]));
-  const fileRows = data.map((r, i) => fileRow(a, Object.fromEntries(Object.entries(map).filter(([, idx]) => idx !== null && idx !== undefined).map(([k, idx]) => [k, String(r[idx] ?? '').trim()])), i + 1));
-  c.file_rows = fileRows.length;
-  c.contacts = markRepeats(a, groupRows(a, fileRows).map((g) => contactFrom(a, g)));
+  const parsed = data.map((r, i) => {
+    const ctx = Object.fromEntries(Object.entries(map).filter(([, idx]) => idx !== null && idx !== undefined).map(([k, idx]) => [k, String(r[idx] ?? '').trim()]));
+    return { ...fileRow(a, ctx, i + 1), skipped_reason: skipReasonForRow(a, ctx) };
+  });
+  const active = parsed.filter((x) => !x.skipped_reason);
+  c.skipped_rows = parsed.filter((x) => !!x.skipped_reason).map((x) => ({
+    row: x.row, contact: x.ctx.supplier_name || x.ctx.contact_name || x.ctx.supplier_id || '', reason: x.skipped_reason, values: x.ctx,
+  }));
+  c.file_rows = parsed.length;
+  c.contacts = markRepeats(a, groupRows(a, active).map((g) => contactFrom(a, g)));
   const dialled = dialCampaign(c);
   json(res, 200, { stored: c.contacts.length, dial: { dialled, ozonetel_campaign: a.ozonetel_campaign } });
 });
@@ -2706,9 +2870,89 @@ on('POST', '/api/campaigns/:id/stop', ({ res, p }) => {
 });
 // Your file with answers: every uploaded row once, in file order, with its call's outcome and its own answers.
 const PLATFORM_COLS = new Set(['call_status', 'dials', 'talk_seconds', 'call_id']);
+const SAANIYA_EXPORT_COLS = [
+  'summary',
+  'call status',
+  'status reason',
+  'outcome status',
+  'follow up required',
+  'accepted',
+  'rejected',
+  'reject reason',
+  'accept schedule',
+];
 function fileWithAnswers(c) {
   const a = agentByKey(c.agent);
   const inputs = a?.input_variables.map((v) => v.key) || [];
+  if (a?.key === 'saaniya3_0_post_po_acceptance') {
+    const out = [];
+    for (const x of c.contacts) {
+      const t = rowTiming(x.attempts_detail || []);
+      const states = Object.fromEntries(rowStates(c, x).map((r) => [r.row, ROW_STATES[r.state]]));
+      const outcome = contactOutcome(x);
+      const outcomeGroup = OUTCOMES[outcome]?.group || '';
+      const callStatusLabel = x.outputs?.call_status || OUTCOMES[outcome]?.label || '';
+      const statusReasonLabel = x.outputs?.status_reason || noAnswers(x)?.label || x.reason || '';
+      const items = x.items?.length ? rowsOf(a, x) : [{ row: x.row, values: {}, answer: null }];
+      const reached = outcomeGroup === 'reached';
+      const notReached = outcomeGroup === 'not_reached';
+      for (const it of items) {
+        const ra = it.answer && Object.keys(it.answer).length ? it.answer : null;
+        const poId = it.values?.spo_id || x.primary_id || '';
+        const outcomeStatus = ra?.outcome_status
+          || (reached ? 'Needs Time / Callback' : x.outputs?.outcome_status)
+          || (notReached ? 'No Response / Unreachable' : '');
+        const accepted = ra?.accepted || x.outputs?.accepted || (notReached ? 'No' : '');
+        const rejected = ra?.rejected || x.outputs?.rejected || (notReached ? 'No' : '');
+        const followUp = ra?.follow_up_required || x.outputs?.follow_up_required || (reached || notReached ? 'Yes' : '');
+        const rejectReason = ra?.reject_reason ?? x.outputs?.reject_reason ?? '';
+        const acceptSchedule = ra?.accept_schedule ?? x.outputs?.accept_schedule ?? '';
+        const summary = ra?.summary
+          || x.outputs?.summary
+          || (reached ? `PO ${poId} not covered before call ended.` : notReached && statusReasonLabel ? `Call not reached (${statusReasonLabel}) for PO ${poId}.` : '');
+        out.push({
+          _row: it.row,
+          ...x.context,
+          ...it.values,
+          summary,
+          'call status': callStatusLabel,
+          'status reason': statusReasonLabel,
+          'outcome status': outcomeStatus,
+          'follow up required': followUp,
+          accepted,
+          rejected,
+          'reject reason': rejectReason,
+          'accept schedule': acceptSchedule,
+          row_state: states[it.row] || states[x.row] || Object.values(states)[0] || '',
+          dials: t.attempts || 0,
+          talk_seconds: t.talk_seconds || 0,
+          call_id: x.call_id || '',
+        });
+      }
+    }
+    for (const s of c.skipped_rows || []) {
+      out.push({
+        _row: s.row,
+        ...s.values,
+        summary: s.reason,
+        'call status': 'Filtered Out',
+        'status reason': s.reason,
+        'outcome status': 'Not In Scope',
+        'follow up required': 'No',
+        accepted: 'No',
+        rejected: 'No',
+        'reject reason': '',
+        'accept schedule': '',
+        row_state: 'Skipped',
+        dials: 0,
+        talk_seconds: 0,
+        call_id: '',
+      });
+    }
+    out.sort((p, q) => p._row - q._row);
+    const head = [...inputs, ...SAANIYA_EXPORT_COLS, 'row_state', 'dials', 'talk_seconds', 'call_id'];
+    return { head, rows: out };
+  }
   const flat = (o) => Object.entries(o || {}).filter(([, v]) => !Array.isArray(v));
   const callKeys = [...new Set(c.contacts.flatMap((x) => flat(callOutputs(a, x.outputs)).map(([k]) => k)))];
   const ansKeys = answerFields(a).filter((k) => k !== 'row');
