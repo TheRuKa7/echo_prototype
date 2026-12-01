@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID, randomInt } from 'node:crypto';
 import { writeXlsx, readXlsx, zip } from './xlsx.mjs';
 import { PI_ORG, PI_ROUTE, PI_USERS, piAgent, piCampaign } from './pi-seed.mjs';
+import { applySaaniyaV3 } from './saaniya-seed.mjs';
 import { trackerAgent, trackerCampaign } from './rows-seed.mjs';
 import { simulate, record, reOutcome, planAttempts, rowTiming, RETRY } from './ozonetel.mjs';
 import { INTEGRATION_CATALOG } from './integrations.mjs';
@@ -102,6 +103,8 @@ for (const x of [...S.agents, ...S.campaigns, ...S.calls]) x.org_id ||= 'org_mog
   S.agents.push(trackerAgent(new Date(Date.now() - 2 * 86400000).toISOString()));
   S.campaigns.push(t.campaign); S.calls.push(...t.calls);
 }
+// Upgrade Saaniya3.0 -> Saaniya v3 Single-Row-Single-Call (OMT Overall A..AP -> AQ..BB) and equip Clarix Saniya with OMT converters + enrichment.
+applySaaniyaV3(S.agents);
 // Target backend fields: who changed an agent last and when it last reached Clarix.
 for (const a of agents) {
   agentDefaults(a);
@@ -2185,6 +2188,25 @@ on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
     });
   }
   if (side === 'input') {
+    if (mode === 'builtin' && /saaniya_omt/.test(cfg.preset || '')) {
+      return json(res, 200, {
+        ok: true,
+        side: 'input',
+        mode,
+        preset: cfg.preset || '',
+        latency_ms: 52,
+        source_shape: '1_Saaniya_User_Input_Overall_OMT.xlsx (42 cols A..AP, 1 row per PO line item)',
+        target_shape: '2_Saaniya_System_Input_Single_Row_Single_Call.xlsx (Campaign_Calls, 19 cols grouped by call_type + supplier_id)',
+        summary: 'Converted 46 OMT line items into 9 single-row outbound calls across ACCEPTANCE (1a–1f incl. 12-PO bulk), CDD_15_DAY_FOLLOWUP, and LEAD_TIME_CALLING.',
+        stats: { source_rows: 46, calls_generated: 9, bulk_calls: 1 },
+        preview_rows: [
+          { call_batch_id: 'ACC_20101', call_type: 'ACCEPTANCE', case_subtype: '1a_SINGLE_PO', is_bulk_po: 'No', po_count: 1, line_item_count: 2 },
+          { call_batch_id: 'ACC_20106', call_type: 'ACCEPTANCE', case_subtype: '1f_BULK_PO', is_bulk_po: 'Yes', po_count: 12, line_item_count: 24 },
+          { call_batch_id: 'CDD_20107', call_type: 'CDD_15_DAY_FOLLOWUP', case_subtype: '2_CDD_15_DAY_FOLLOWUP', is_bulk_po: 'No', po_count: 2, line_item_count: 2 },
+          { call_batch_id: 'LTC_20108', call_type: 'LEAD_TIME_CALLING', case_subtype: '3_LEAD_TIME_CALLING', is_bulk_po: 'No', po_count: 2, line_item_count: 2 },
+        ],
+      });
+    }
     const isPi = mode === 'builtin' || /pi_open_lines/.test(cfg.preset || '');
     return json(res, 200, {
       ok: true,
@@ -2208,6 +2230,25 @@ on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
             { call_id: 'ROW_01', contact_name: 'Ramesh Verma', phone_number: '9820112233', mapped_fields: 6 },
             { call_id: 'ROW_02', contact_name: 'Suresh Iyer', phone_number: '9811445566', mapped_fields: 6 },
           ],
+    });
+  }
+  if (mode === 'builtin' && /saaniya_call_results/.test(cfg.preset || '')) {
+    return json(res, 200, {
+      ok: true,
+      side: 'output',
+      mode,
+      preset: cfg.preset || '',
+      latency_ms: 58,
+      source_shape: '3_Saaniya_System_Output_Single_Row_Single_Call.xlsx (9 Call_Results + po_outcomes_json)',
+      target_shape: '4_Saaniya_User_Output_Overall_OMT_Enriched.xlsx (Original A..AP untouched + AQ..BB AI cols + Dashboard)',
+      summary: 'Expanded 9 call results back to 46 original OMT rows (A..AP preserved, AQ..BB populated via (spo_id, spo_item_id) > spo_id > ALL precedence). Reachability: 100.0%, Pick-Up Rate: 88.89%.',
+      stats: { calls_in: 9, rows_enriched: 46, new_columns: 12, sheets_generated: 2 },
+      sheets: ['Overall (A..AP + AQ..BB)', 'Call_Summary_Dashboard'],
+      preview_rows: [
+        { spo_id: '1953501', AI_Call_Type: 'ACCEPTANCE', AI_Case_Subtype: '1e_MULTI_PO_DIFF_DATES_DIFF_ITEMS', AI_PO_Status: 'Accepted', AI_Confirmed_Schedule: '2026-07-25' },
+        { spo_id: '1953611', AI_Call_Type: 'ACCEPTANCE', AI_Case_Subtype: '1f_BULK_PO', AI_PO_Status: 'Blocker / On Hold', AI_Confirmed_Schedule: '' },
+        { spo_id: '1953701', AI_Call_Type: 'CDD_15_DAY_FOLLOWUP', AI_Case_Subtype: '2_CDD_15_DAY_FOLLOWUP', AI_PO_Status: 'Already Dispatched', AI_Confirmed_Schedule: '2026-07-15' },
+      ],
     });
   }
   const isPiOut = mode === 'builtin' || /pi_call_results/.test(cfg.preset || '');

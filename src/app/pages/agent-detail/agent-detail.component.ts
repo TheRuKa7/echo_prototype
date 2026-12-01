@@ -712,9 +712,11 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
 
   readonly INPUT_CONVERTER_PRESETS = [
     { key: 'pi_open_lines_to_single_row', label: 'PI Industries: Open PO Lines -> Single-Row-Single-Call (8 lines/call)' },
+    { key: 'saaniya_omt_overall_to_single_row', label: 'Saaniya OMT: 42-Col Overall Sheet -> Single-Row-Single-Call (1a–1f, CDD, Lead-Time)' },
   ];
   readonly OUTPUT_CONVERTER_PRESETS = [
     { key: 'pi_call_results_to_7sheet', label: 'PI Industries: Call Results -> 7-Sheet 60-Col Report' },
+    { key: 'saaniya_call_results_to_omt_aq_bb', label: 'Saaniya OMT: Call Results -> Original A..AP + AQ..BB + Dashboard' },
   ];
 
   setInputsTab(t: 'fields' | 'enrichment' | 'converter'): void {
