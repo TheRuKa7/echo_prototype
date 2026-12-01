@@ -281,6 +281,7 @@ const PLACEHOLDERS = [
   { token: '{{current_date}}', name: 'current_date', label: 'Today', description: 'Date of the call, filled in when the call starts' },
   { token: '{{current_time}}', name: 'current_time', label: 'Time now', description: 'Local time when the call starts' },
   { token: '{{current_day}}', name: 'current_day', label: 'Weekday', description: 'Day of the week when the call starts' },
+  { token: '{{current_weekday}}', name: 'current_weekday', label: 'Weekday (full)', description: 'Full weekday name when the call starts (e.g. Wednesday)' },
 ];
 
 // Models Echo can run (speech to speech, or listen, think, speak), each with its own voices.
@@ -1234,6 +1235,7 @@ function proposeMapping(agent, headers) {
     return {
       column: v.key, index: index >= 0 ? index : null, header: index >= 0 ? headers[index] : null, matched_by: matched_by || null,
       required: v.type === 'phone' || v.key === agent.primary_id_key,
+      optional: !!v.optional,
       role: v.type === 'phone' ? 'dial' : v.key === agent.primary_id_key ? 'primary_id' : null,
     };
   });
@@ -1610,7 +1612,7 @@ function sheetFor(a, r, filename, injectDummy = true) {
   }
   const live = r.rows.filter((x) => !x.check?.is_dummy);
   return { file: filename, rows: live.length, will_dial: live.length - bad.length - tests, calls: groupRows(a, live.filter((x) => !x.bad)).length, bad, tests, dummies,
-    matched: r.proposal.filter((m) => m.index !== null).map((m) => m.column), missing: r.proposal.filter((m) => m.index === null).map((m) => m.column), columns,
+    matched: r.proposal.filter((m) => m.index !== null).map((m) => m.column), missing: r.proposal.filter((m) => m.index === null && !m.optional).map((m) => m.column), columns,
     fixed: live.filter((x) => x.check?.fixes.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.fixes.map((f) => f.note) })),
     warnings: live.filter((x) => x.check?.warnings.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.warnings.map((f) => f.note) })),
     note: uploadNote(a.label, live.map((x) => x.check), live.length), countries: countriesOf(live.map((x) => x.ctx[phoneKeyOf(a)] || x.phone), org),
@@ -1985,7 +1987,7 @@ on('POST', '/api/agents/:key/check-file', ({ res, p, req, raw: buf }) => {
   const prop = proposeMapping(draft, headers);
   const fileRows = data.map((r, i) => fileRow(draft, Object.fromEntries(prop.filter((m) => m.index !== null).map((m) => [m.column, String(r[m.index] ?? '').trim()])), i + 1));
   const groups = groupRows(draft, fileRows);
-  const missing = prop.filter((m) => m.index === null).map((m) => m.column);
+  const missing = prop.filter((m) => m.index === null && !m.optional).map((m) => m.column);
   // Columns whose value never changes inside a group: good "whole call" candidates.
   const keys = draft.input_variables.map((v) => v.key);
   const steady = keys.filter((k) => groups.every((g) => new Set(g.rows.map((r) => r.ctx[k])).size <= 1));

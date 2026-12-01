@@ -24,8 +24,8 @@ export function liveCalls(rows) {
     let s = live.get(r.id);
     if (!s) { s = { started: now - (8 + (hash(r.id) % 25)) * 1000, script: SCRIPTS[hash(r.id) % SCRIPTS.length], state: 'ai', by: null, transfer: null }; live.set(r.id, s); }
     const elapsed = Math.round((now - s.started) / 1000); const po = String(r.inputs?.po_numbers || r.inputs?.po_number || '4500120000').split(',')[0].trim();
-    const isPi = /pi[\s_-]*packaging|pi industries|hetal/i.test(`${r.agent || ''} ${r.agent_key || ''}`);
-    const agentName = isPi ? 'Hetal' : 'Saniya';
+    const isPi = /pi[\s_-]*packaging|pi industries|hetal|priya.*pi/i.test(`${r.agent || ''} ${r.agent_key || ''}`);
+    const agentName = isPi ? 'Priya' : 'Saniya';
     const orgBrand = isPi ? 'PI Industries packaging' : 'Moglix purchase';
     const shown = s.script.lines.slice(0, Math.min(s.script.lines.length, 1 + Math.floor(elapsed / 6))).map(([who, text], i) => ({
       who: who === 'agent' ? (s.state === 'human' && i >= s.script.lines.length - 1 ? 'You' : 'Agent') : 'Supplier',

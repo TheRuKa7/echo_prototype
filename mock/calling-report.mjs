@@ -1158,7 +1158,7 @@ function retryFor(r, rule = defaultRetryRule()) {
   if (s === 'System issue' && rule.retry_system_issue !== false) return { label: 'System issue: ops alerted with Call ID & SIP code -> automatically enters priority retry flow', fast_gap: 10 };
   if (s === 'DND') return { label: `DND / blocked: after ${rule.dnd_unblock_after || 2} DND results, send WhatsApp & email with vCard ("${tenantBrand(r, rule)}") and "Tap to get a call now" CTA`, cap: Number(rule.dnd_unblock_after) || 2 };
   if (s === 'Answered' && (why === 'Agent not given time to speak' || why === 'Left before answering') && rule.retry_cut_short !== false) {
-    const who = isPiRow(r) ? 'Hetal from PI Industries' : 'Saniya from Moglix';
+    const who = isPiRow(r) ? 'Priya from PI Industries' : 'Saniya from Moglix';
     return { label: `Agent not given time to speak (<15s): goes to retry flow with fast-hook opening ("Hi [Name], ${who} about PO [No]: can you accept it today?")` };
   }
   if (s === 'Answered' && why === 'Success: Partial') return { label: 'Partial: call again for full confirmation if the supplier does not confirm on WhatsApp', cap: 1 };
@@ -1264,11 +1264,12 @@ export function callSteps(r, org = 'org_moglix') {
   const details = poDetailsText(r);
   const brandName = tenantBrand(r, rule);
   const callerId = tenantDid(r, rule);
+  const fallbackPersona = isPiRow(r) ? 'Priya' : 'Saniya';
   const voicemail_script = r.call_status === 'Voicemail'
-    ? `"Hello ${firstName(r)}, this is ${r.agent || 'Hetal'} calling from ${brandName} on ${callerId} regarding ${details}. We have also sent all PO details on WhatsApp and email. Please accept the PO on the portal or tap the callback link to speak with us right away. Thank you."`
+    ? `"Hello ${firstName(r)}, this is ${r.agent || fallbackPersona} calling from ${brandName} on ${callerId} regarding ${details}. We have also sent all PO details on WhatsApp and email. Please accept the PO on the portal or tap the callback link to speak with us right away. Thank you."`
     : null;
   const fast_hook_script = r.status_reason === 'Agent not given time to speak' || r.status_reason === 'Left before answering'
-    ? `"Hi ${firstName(r)}, ${r.agent || 'Hetal'} from ${brandName} about ${details}: can you accept it on the portal today?"`
+    ? `"Hi ${firstName(r)}, ${r.agent || fallbackPersona} from ${brandName} about ${details}: can you accept it on the portal today?"`
     : null;
   return {
     rule,
