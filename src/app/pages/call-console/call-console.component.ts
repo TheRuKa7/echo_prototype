@@ -301,6 +301,10 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
   dialing = signal(false);
   dialed = signal<any>(null);
   error = signal('');
+  sheetStatus = signal('');
+  sheetBusy = signal(false);
+  templateBusy = signal(false);
+  hangingUp = signal(false);
   /** Newest server-side in-flight call, polled on phone channels (null when none). */
   liveCall = signal<any>(null);
   /**
@@ -389,6 +393,7 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
   private async syncOutputs(): Promise<void> {
     const running = this.liveCall();
     if (running) {
+      this.dialed.set(null);
       this.lastCall.set(running);
       this.outputsCallId.set(running.call_id);
       const found = this.extractOutputs(running.events);
@@ -401,6 +406,7 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
     if (this.live()) return;
     const finishedId = this.isPhoneCall() ? this.outputsCallId() : this.audio.streamSid();
     if (!finishedId || this.outputs()) return;
+    if (this.lastCall()) this.dialed.set(null);
 
     // The call is flushed to Mongo asynchronously at hangup, so the first read can
     // land before the write. Retry a few ticks, then stop rather than poll forever
@@ -547,8 +553,61 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
 
   fillSamples(): void {
     for (const v of this.inputVars()) if (v.sample) this.inputValues[v.key] = v.sample;
+    const phoneVar = this.inputVars().find((v: any) => v.type === 'phone' || /phone|mobile/i.test(String(v.key || '')));
+    if (phoneVar?.sample && !this.phoneRaw.trim()) this.phoneRaw = String(phoneVar.sample).replace(/^\+91/, '');
   }
-  clearInputs(): void { this.inputValues = {}; }
+  clearInputs(): void { this.inputValues = {}; this.sheetStatus.set(''); }
+
+  async downloadTemplate(): Promise<void> {
+    if (!this.agentKey || this.templateBusy()) return;
+    this.templateBusy.set(true);
+    this.error.set('');
+    try {
+      const blob = await this.api.agentTemplate(this.agentKey);
+      const name = `${(this.currentAgent()?.label || this.agentKey).replace(/[^A-Za-z0-9]+/g, '_')}_template.xlsx`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (e: any) {
+      this.error.set(`Could not download template: ${e?.message || 'failed'}`);
+    } finally {
+      this.templateBusy.set(false);
+    }
+  }
+
+  async loadSheetRow(ev: Event): Promise<void> {
+    const el = ev.target as HTMLInputElement;
+    const file = el?.files?.[0];
+    if (el) el.value = '';
+    if (!file || !this.agentKey || this.sheetBusy()) return;
+    this.sheetBusy.set(true);
+    this.error.set('');
+    this.sheetStatus.set('');
+    try {
+      const r = await this.api.inferAgentSheet(this.agentKey, file, 'input');
+      const cols: any[] = Array.isArray(r.columns) ? r.columns : [];
+      const byKey = new Map(cols.map((c) => [String(c.key || '').toLowerCase(), c]));
+      let filled = 0;
+      for (const v of this.inputVars()) {
+        const hit = byKey.get(String(v.key || '').toLowerCase()) || (v.type === 'phone' ? cols.find((c) => c.type === 'phone') : null);
+        if (hit && hit.sample !== undefined && hit.sample !== '') {
+          this.inputValues[v.key] = String(hit.sample);
+          filled += 1;
+        }
+      }
+      const phoneCol = cols.find((c) => c.type === 'phone' || /phone|mobile/i.test(String(c.key || '')));
+      if (phoneCol?.sample && !this.phoneRaw.trim()) this.phoneRaw = String(phoneCol.sample).replace(/^\+91/, '');
+      this.sheetStatus.set(`Loaded ${filled} of ${this.inputVars().length} fields from ${r.file || file.name}.`);
+    } catch (e: any) {
+      this.error.set(`Could not read sheet: ${e?.message || 'invalid file'}`);
+    } finally {
+      this.sheetBusy.set(false);
+    }
+  }
 
   onChannelChange(): void { this.error.set(''); this.dialed.set(null); }
 
@@ -557,7 +616,7 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
    * Carrying any of it over would send one agent's data under another agent's keys.
    */
   onAgentChange(): void {
-    this.error.set(''); this.dialed.set(null);
+    this.error.set(''); this.dialed.set(null); this.sheetStatus.set('');
     this.inputValues = {};
     this.voiceKey = '';
     this.resetOutputs();
@@ -591,6 +650,7 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
       await this.audio.startDemoSession({
         agentLabel: this.currentAgent()?.label?.split(' ')[0] || 'Echo',
         context: this.callContext(),
+        outputVars: this.currentAgent()?.output_variables || [],
         onOutputs: (out) => this.outputs.set(out),
       });
       return;
@@ -622,4 +682,23 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
   }
 
   hangUp(): void { this.audio.stop(true); }
+
+  async hangUpPhone(): Promise<void> {
+    if (this.hangingUp()) return;
+    this.hangingUp.set(true);
+    try {
+      const res = await this.api.stopLiveCall();
+      this.dialed.set(null);
+      const stopId = res?.call_id || this.liveCall()?.call_id || this.outputsCallId();
+      this.liveCall.set(null);
+      if (stopId) {
+        this.outputsCallId.set(stopId);
+        await this.syncOutputs();
+      }
+    } catch (e: any) {
+      this.error.set(`Could not end call: ${e?.message || 'failed'}`);
+    } finally {
+      this.hangingUp.set(false);
+    }
+  }
 }

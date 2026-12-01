@@ -780,7 +780,7 @@ export const ACTION_COLUMNS = [['lane', 'List'], ['group', 'Status'], ['kind_lab
 // ── Upload check (ideas doc 2.1): fix what can be fixed, warn on doubtful, reject only what cannot be called ──
 const LIST_SPLIT = /\s*[,;]\s*/;
 const isPoKey = (k) => /(^|_)(po|order)(_?(no|number|numbers|nos|id|ids))?s?$/i.test(k) || /po_?numbers?/i.test(k);
-const isDateKey = (k) => /date/i.test(k);
+const isDateKey = (k) => !/summary|count|window|changed/i.test(k) && /date/i.test(k);
 /** A date the sheet could mean: DD/MM/YYYY, DD-MM-YYYY or YYYY-MM-DD, a real day between 2000 and 2100. */
 export function validDate(v) {
   const s = String(v).trim(); let m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(s); let y, mo, d;

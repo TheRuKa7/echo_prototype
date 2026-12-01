@@ -434,7 +434,7 @@ export class NewCampaignComponent {
     const k = this.check(); if (!k) return '';
     if (!k.rows) return 'No rows found in this file. Fill in the template and upload it again.';
     if (k.matched && !k.matched.length) return 'This is not the template for this agent: none of its columns were found. Download the template, fill it in and upload again.';
-    if (k.missing.includes('contact_phone')) return 'The phone column is missing. Every row needs a phone number: add the column and upload again.';
+    if (k.missing.some((c) => /phone|mobile/i.test(c))) return 'The phone column is missing. Every row needs a phone number: add the column and upload again.';
     return '';
   });
   protected readonly canContinue = computed(() => !this.fileWrong() && (this.check()?.will_dial ?? 0) > 0);

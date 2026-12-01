@@ -48,6 +48,8 @@ export interface CampaignsSource {
   rows?(id: string): Promise<CampaignRows>;
   /** Every row of the campaign with its call status (the 14-column export). */
   results(id: string): Promise<Blob>;
+  /** Blank / sample-filled sheet template (.xlsx) for the campaign's agent. */
+  template?(id: string): Promise<Blob>;
   open(c: CampaignLine): void;
   newCampaign(): void;
   /** When set, New campaign opens as a modal over the list instead of going to its own page. */
@@ -529,6 +531,11 @@ export class CampaignsListComponent {
     catch { if (my === this.seq) this.error.set('Could not load campaigns.'); } finally { if (my === this.seq) this.loading.set(false); }
   }
   protected async results(c: CampaignLine): Promise<void> { save(await this.source().results(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_results.xlsx`); }
+  protected async downloadTemplate(c: CampaignLine): Promise<void> {
+    if (!this.source().template) return;
+    try { save(await this.source().template!(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_template.xlsx`); }
+    catch { this.error.set('Could not download the template.'); }
+  }
   protected async stop(c: CampaignLine): Promise<void> { if (!confirm(`Stop the calls still waiting in ${c.campaign}?`)) return; await this.source().stop(c.campaign_id); this.load(); }
 }
 
@@ -579,6 +586,7 @@ export class CampaignsListComponent {
             <p class="s-sub">{{ camp.agent }} · {{ camp.uploaded_by || '—' }} · {{ when(camp.created_at) }} · {{ camp.uploaded }} rows</p>
           </div>
           <span class="s-grow"></span>
+          @if (source().template) { <button need="campaigns:export" type="button" class="s-btn" (click)="downloadTemplate(camp)">Template (.xlsx)</button> }
           <button need="campaigns:export" type="button" class="s-btn" (click)="results(camp)">Results (.xlsx)</button>
           @if (camp.status === 'Running' && source().pause) { <button need="campaigns:edit" type="button" class="s-btn" (click)="pause(camp)">Pause</button> }
           @if (camp.status === 'Paused' && source().resume) { <button need="campaigns:edit" type="button" class="s-btn s-primary" (click)="resume(camp)">Resume</button> }
@@ -805,6 +813,11 @@ export class CampaignPageComponent {
   protected color(s: string): string { return STATUS_COLOR[s] || '#a8a29e'; }
   protected back(): void { this.router.navigate([this.source().listPath]); }
   protected async results(c: CampaignLine): Promise<void> { save(await this.source().results(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_results.xlsx`); }
+  protected async downloadTemplate(c: CampaignLine): Promise<void> {
+    if (!this.source().template) return;
+    try { save(await this.source().template!(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_template.xlsx`); }
+    catch { this.error.set('Could not download the template.'); }
+  }
   protected async resume(c: CampaignLine): Promise<void> { await this.source().resume?.(c.campaign_id); this.note.set('Resumed. Calls continue with the same rows and attempts.'); this.load(c.campaign_id); }
   protected async pause(c: CampaignLine): Promise<void> { await this.source().pause?.(c.campaign_id); this.note.set('Paused. No new call starts until you resume; rows and attempts are kept.'); this.load(c.campaign_id); }
   protected async stopNow(c: CampaignLine): Promise<void> {

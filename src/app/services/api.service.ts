@@ -75,8 +75,9 @@ export class ApiService {
     method: string,
     payload?: any,
     params: Record<string, string> = {},
+    base?: string,
   ): Promise<T> {
-    const res = await fetch(this.apiUrl(path, params), {
+    const res = await fetch(this.apiUrl(path, params, base), {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: payload === undefined ? undefined : JSON.stringify(payload),
@@ -647,6 +648,19 @@ export class ApiService {
 
   campaignTemplateUrl(id: string): string {
     return this.apiUrl(ENDPOINTS.campaigns.template(id));
+  }
+  async campaignTemplate(id: string): Promise<Blob> {
+    const r = await fetch(this.campaignTemplateUrl(id));
+    if (!r.ok) { this.checkUnauthorized(r); throw new Error(`HTTP ${r.status}`); }
+    return r.blob();
+  }
+  async agentTemplate(key: string): Promise<Blob> {
+    const r = await fetch(this.agentTemplateUrl(key));
+    if (!r.ok) { this.checkUnauthorized(r); throw new Error(`HTTP ${r.status}`); }
+    return r.blob();
+  }
+  stopLiveCall(): Promise<any> {
+    return this.sendJSON('/api/live/stop', 'POST', {}, {}, this.webrtcBase);
   }
   campaignResultsUrl(id: string): string {
     return this.apiUrl(ENDPOINTS.campaigns.resultsXlsx(id));

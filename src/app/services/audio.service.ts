@@ -39,7 +39,7 @@ export class AudioService {
   private demoTimers: any[] = [];
 
   /** Simulated browser call for the static demo, where no voice server exists. */
-  async startDemoSession(opts: { agentLabel: string; context: Record<string, string>; onOutputs?: (out: Record<string, any>) => void }): Promise<void> {
+  async startDemoSession(opts: { agentLabel: string; context: Record<string, string>; outputVars?: any[]; onOutputs?: (out: Record<string, any>) => void }): Promise<void> {
     this.reset();
     this.stopped = false;
     this.isLive.set(true);
@@ -48,17 +48,47 @@ export class AudioService {
     this.status.set('connected — simulated test call');
     this.logEvent('session.connected', sid);
     this.startTimer();
-    const who = opts.context['contact_name'] || opts.context['supplier_name'] || 'there';
+    const who = opts.context['contact_name'] || opts.context['contact_person'] || opts.context['supplier_name'] || 'there';
+    const po = opts.context['po_numbers_csv'] || opts.context['po_number'] || opts.context['po_numbers'] || '';
+    const item = opts.context['item'] || opts.context['item_details'] || opts.context['item_summary'] || '';
     const say = (ms: number, role: 'user' | 'agent', text: string) =>
       this.demoTimers.push(setTimeout(() => this.turns.update((t) => [...t, { role, text }]), ms));
-    say(700, 'agent', `Namaste ${who}, main ${opts.agentLabel} bol rahi hoon. Kya aap abhi baat kar sakte hain?`);
-    say(3200, 'user', 'Haan, boliye.');
-    say(6000, 'agent', 'Dhanyavaad. Maine aapka jawab note kar liya hai. Aapka din shubh ho.');
+    say(700, 'agent', `Namaste ${who}, main ${opts.agentLabel} bol rahi hoon. ${po ? `Aapke PO ${po}${item ? ` (${item})` : ''} ke dispatch schedule ke liye call kiya hai — ` : ''}kya aap abhi baat kar sakte hain?`);
+    say(2600, 'user', po ? `Haan boliye, PO ${po} agle hafte dispatch ke liye ready ho jayega.` : 'Haan, boliye, schedule confirm kar dete hain.');
+    say(5000, 'agent', 'Dhanyavaad. Maine aapka schedule confirmation note kar liya hai. Aapka din shubh ho.');
     this.demoTimers.push(setTimeout(() => {
+      const nextWeek = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+      const out: Record<string, any> = {};
+      const poFirst = String(po || '45000101').split(',')[0].trim();
+      for (const v of opts.outputVars || []) {
+        if (v.key === 'call_result') out[v.key] = 'completed';
+        else if (v.key === 'call_status') out[v.key] = 'Connected / Live Conversation';
+        else if (v.key === 'contact_reached') out[v.key] = who;
+        else if (v.key === 'call_summary' || v.key === 'agent_remarks' || v.key === 'detailed_remarks') {
+          out[v.key] = `${who} confirmed PO ${poFirst}${item ? ` (${item})` : ''} for ${nextWeek}.`;
+        } else if (v.key === 'po_outcomes_json') {
+          out[v.key] = JSON.stringify([{ spo_id: poFirst, po_status: 'Accepted', confirmed_schedule: nextWeek, followup_needed: 'No' }]);
+        } else if (v.key === 'line_outcomes_json') {
+          out[v.key] = JSON.stringify([{ orig_row_idx: 1, po_number: poFirst, dispatch_status: 'scheduled', committed_schedule_out: `${nextWeek}:100` }]);
+        } else if (v.type === 'list') {
+          out[v.key] = [{ row: 1, po_number: poFirst, spo_id: poFirst, status: 'Accepted', confirmed_schedule: nextWeek }];
+        } else if (v.type === 'enum' && Array.isArray(v.options) && v.options.length) {
+          out[v.key] = v.options[0];
+        } else if (v.type === 'date') {
+          out[v.key] = nextWeek;
+        } else if (v.type === 'number') {
+          out[v.key] = 1;
+        } else if (v.type === 'boolean') {
+          out[v.key] = true;
+        } else if (v.required) {
+          out[v.key] = `Confirmed (${nextWeek})`;
+        }
+      }
+      if (!Object.keys(out).length) Object.assign(out, { call_result: 'completed', remarks: 'Simulated demo call' });
       this.logEvent('submit_call_outputs', 'simulated outputs saved');
-      opts.onOutputs?.({ call_result: 'completed', remarks: 'Simulated demo call' });
-    }, 6200));
-    this.demoTimers.push(setTimeout(() => { this.isLive.set(false); this.status.set('Call ended'); this.stopTimer(); }, 8000));
+      opts.onOutputs?.(out);
+    }, 5400));
+    this.demoTimers.push(setTimeout(() => { this.isLive.set(false); this.status.set('Call ended'); this.stopTimer(); }, 6800));
   }
   private clearDemo(): void { this.demoTimers.forEach((t) => clearTimeout(t)); this.demoTimers = []; }
 

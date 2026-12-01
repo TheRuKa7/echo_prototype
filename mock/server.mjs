@@ -989,7 +989,11 @@ function templateRows(a) {
   const sample = a.input_variables.map((v) => v.sample ?? '');
   if (planOf(a).mode !== 'group') return [keys, sample];
   const rowCols = rowColumns(a);
-  return [keys, ...[1, 2, 3].map((n) => a.input_variables.map((v) => (rowCols.includes(v.key) ? (n === 1 ? v.sample ?? '' : `${v.sample ?? ''} (${n})`) : v.sample ?? '')))];
+  return [keys, ...[1, 2, 3].map((n) => a.input_variables.map((v) => {
+    if (!rowCols.includes(v.key) || n === 1) return v.sample ?? '';
+    if (v.type === 'date' || v.type === 'number') return v.sample ?? '';
+    return `${v.sample ?? ''} (${n})`;
+  }))];
 }
 /** Mock answers for a grouped call: one entry per row, the last rows left uncovered when the call ran long. */
 function fakeGroupAnswers(a, x, seed) {
@@ -1166,22 +1170,110 @@ function dialCampaign(camp) {
   return rows.length;
 }
 
+function schemaOutputsFor(a, context = {}, base = {}) {
+  const out = { ...(base || {}) };
+  const contact = context.contact_name || context.contact_person || context.supplier_name || 'Vendor Representative';
+  const supplier = context.supplier_name || 'Supplier';
+  const po = context.po_number || context.po_numbers_csv || context.po_numbers || context.spo_id || '45000101';
+  const item = context.item || context.item_details || context.item_summary || 'Order items';
+  const nextWeek = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  for (const v of a?.output_variables || []) {
+    if (out[v.key] !== undefined && out[v.key] !== '') continue;
+    if (v.key === 'call_result') out[v.key] = 'completed';
+    else if (v.key === 'call_status') out[v.key] = 'Connected / Live Conversation';
+    else if (v.key === 'contact_reached') out[v.key] = contact;
+    else if (v.key === 'call_summary' || v.key === 'agent_remarks' || v.key === 'detailed_remarks') {
+      out[v.key] = `${contact} (${supplier}) confirmed PO ${po} (${item}) for dispatch on ${nextWeek}.`;
+    } else if (v.key === 'po_outcomes_json') {
+      out[v.key] = JSON.stringify([{
+        spo_id: String(po).split(',')[0].trim(),
+        po_status: 'Accepted',
+        confirmed_schedule: nextWeek,
+        reason_or_blocker: '',
+        followup_needed: 'No',
+        followup_date: '',
+        line_summary: `Confirmed PO ${po} for ${nextWeek}.`,
+      }]);
+    } else if (v.key === 'line_outcomes_json') {
+      out[v.key] = JSON.stringify([{
+        orig_row_idx: 1,
+        po_number: String(po).split(',')[0].trim(),
+        dispatch_status: 'scheduled',
+        committed_schedule_out: `${nextWeek}:100`,
+        agent_remarks: `Confirmed PO ${po} for ${nextWeek}.`,
+      }]);
+    } else if (v.type === 'list') {
+      out[v.key] = [{
+        ...(v.fields?.some((f) => f.key === 'spo_id') ? { spo_id: String(po).split(',')[0].trim(), po_status: 'Accepted', confirmed_schedule: nextWeek } : {}),
+        ...(v.fields?.some((f) => f.key === 'row') ? { row: 1, po_number: String(po).split(',')[0].trim(), dispatch_status: 'scheduled', committed_schedule_out: `${nextWeek}:100` } : {}),
+      }];
+    } else if (v.type === 'enum' && Array.isArray(v.options) && v.options.length) {
+      out[v.key] = v.options[0];
+    } else if (v.type === 'boolean') {
+      out[v.key] = true;
+    } else if (v.type === 'number') {
+      out[v.key] = 1;
+    } else if (v.type === 'date') {
+      out[v.key] = nextWeek;
+    } else if (v.key === 'status_reason' || v.key === 'callback_date') {
+      out[v.key] = '';
+    } else if (v.required) {
+      out[v.key] = `Confirmed (${nextWeek})`;
+    }
+  }
+  return out;
+}
+
 // Console phone call: a scripted conversation revealed a turn at a time on /api/live.
 function startConsoleCall(body, org = 'org_moglix') {
   const a = agentByKey(body.agent);
-  const donor = scriptFor(body.agent);
+  const rawDonor = scriptFor(body.agent);
+  const donor = rawDonor?.agent === body.agent ? rawDonor : null;
   const context = { ...(body.context || {}) };
-  // Swap the donor call's name and plant for what the operator typed in.
-  const swaps = [[donor?.contact_name?.split(' ')[0], context.contact_name?.split(' ')[0]], [donor?.context?.plant_name, context.plant_name]]
-    .filter(([from, to]) => from && to && from !== to);
-  const swap = (t) => swaps.reduce((s, [from, to]) => s.split(from).join(to), t || '');
-  const script = (donor?.events || []).filter((e) => e.kind !== 'CALL_CONTEXT').map((e) => (e.text ? { ...e, text: swap(e.text) } : e));
-  const started = new Date(Date.now() + 4000);
+  const agentFirst = a?.label?.split(' ')[0] || 'Echo';
+  const who = context.contact_name || context.contact_person || context.supplier_name || 'sir';
+  const orgLabel = context.plant_names || context.plant_name || context.plant || 'Moglix procurement team';
+  const poLabel = context.po_numbers_csv || context.po_number || context.po_numbers || 'your open PO';
+  const itemLabel = context.item || context.item_details || context.item_summary || 'the scheduled items';
+
+  let script;
+  if (donor?.events?.some((e) => e.kind?.endsWith('_TURN'))) {
+    // Substitute donor placeholders with the exact values entered in Call Console.
+    const dPo = donor.context?.po_numbers || donor.context?.po_number || '';
+    const dItem = donor.context?.item_details || donor.context?.item || '';
+    const swaps = [
+      [donor.contact_name?.split(' ')[0], (context.contact_name || context.contact_person)?.split(' ')[0]],
+      [donor.context?.supplier_name, context.supplier_name],
+      [donor.context?.plant_name, context.plant_name || context.plant_names || context.plant],
+      [dPo, context.po_numbers_csv || context.po_number || context.po_numbers],
+      [dItem, context.item_details || context.item || context.item_summary],
+    ].filter(([from, to]) => from && to && from !== to);
+    const swap = (t) => swaps.reduce((s, [from, to]) => s.split(String(from)).join(String(to)), t || '');
+    script = donor.events.filter((e) => e.kind !== 'CALL_CONTEXT').map((e) => {
+      if (e.text) return { ...e, text: swap(e.text) };
+      if (e.kind === 'TOOL_CALL' && e.tool === 'submit_call_outputs') {
+        return { ...e, args: schemaOutputsFor(a, context, e.args || {}) };
+      }
+      return e;
+    });
+  } else {
+    const outArgs = schemaOutputsFor(a, context);
+    script = [
+      { kind: 'AGENT_TURN', text: `Namaste ${who} ji, main ${agentFirst} bol rahi hoon ${orgLabel} se. Kya do minute baat ho sakti hai?` },
+      { kind: 'USER_TURN', text: 'Haan ji boliye, kaunse PO ke baare mein baat karni hai?' },
+      { kind: 'AGENT_TURN', text: `Aapke pending PO ${poLabel} (${itemLabel}) ke schedule confirmation ke liye call kiya hai — kya yeh time par dispatch ho jayega?` },
+      { kind: 'USER_TURN', text: 'Haan, yeh material agle hafte dispatch ke liye ready ho jayega.' },
+      { kind: 'TOOL_CALL', tool: 'submit_call_outputs', args: outArgs },
+      { kind: 'AGENT_TURN', text: `Dhanyavaad ${who} ji, maine confirmation note kar liya hai. Have a good day!` },
+    ];
+  }
+
+  const started = new Date(Date.now() + 2000);
   const id = `40715900${randomInt(10000000, 99999999)}`;
   const phone = String(body.to || '').replace(/^\+91/, '');
   liveCall = {
     call_id: id, org_id: a?.org_id || org, started_at: started.toISOString(), agent: body.agent, agent_key: `ozonetel/${body.agent}/${body.provider}`,
-    contact_name: context.contact_name || '', phone, provider: body.provider, mode: 'telephony', source: 'console',
+    contact_name: context.contact_name || context.contact_person || context.supplier_name || '', phone, provider: body.provider, mode: 'telephony', source: 'console',
     status: 'in_progress', num_turns: 0, duration_seconds: 0, campaign_id: '', campaign_name: '', summary: '',
     total_tokens: 0, context, events: [{ kind: 'CALL_CONTEXT', ts: started.toISOString(), context }],
   };
@@ -1190,13 +1282,13 @@ function startConsoleCall(body, org = 'org_moglix') {
     if (liveCall !== live) return;
     live.events.push({ ...e, ts: nowIso() });
     live.num_turns = live.events.filter((x) => x.kind.endsWith('_TURN')).length;
-    live.duration_seconds = Math.round((Date.now() - started.getTime()) / 1000);
-  }, 4000 + (i + 1) * 3000));
+    live.duration_seconds = Math.max(1, Math.round((Date.now() - started.getTime()) / 1000));
+  }, 1500 + (i + 1) * 1800));
   setTimeout(() => {
     if (liveCall !== live) return;
-    const outputs = outputsOf(live);
+    const outputs = outputsOf(live) || schemaOutputsFor(a, context);
     Object.assign(live, {
-      status: 'completed', ended_at: nowIso(), duration_seconds: Math.round((Date.now() - started.getTime()) / 1000),
+      status: 'completed', ended_at: nowIso(), duration_seconds: Math.max(4, Math.round((Date.now() - started.getTime()) / 1000)),
       summary: summarise(outputs, live.num_turns, live.events.some((x) => x.kind === 'USER_TURN')),
       outputs, tools_called: outputs ? ['submit_call_outputs'] : [], total_tokens: live.num_turns * 13000,
       telephony_provider: 'ozonetel', recording_source: 'ozonetel', recording_url: '', disconnect_reason: 'agent_end_call',
@@ -1204,7 +1296,7 @@ function startConsoleCall(body, org = 'org_moglix') {
     });
     calls.push(live);
     liveCall = null;
-  }, 4000 + (script.length + 1) * 3000 + 1500);
+  }, 1500 + (script.length + 1) * 1800 + 800);
   return id;
 }
 
@@ -1613,9 +1705,10 @@ function sheetFor(a, r, filename, injectDummy = true) {
   const org = a?.org_id || 'org_moglix';
   const testNums = testNumbersOf(org);
   const seen = new Set(); const bad = []; let tests = 0, dummies = 0;
+  const isGrouped = planOf(a).mode === 'group';
   for (const x of r.rows) {
     if (x.check?.is_dummy) { dummies += 1; continue; }
-    const why = x.bad || (seen.has(x.phone) ? 'Same phone number as an earlier row' : null);
+    const why = x.bad || (!isGrouped && seen.has(x.phone) ? 'Same phone number as an earlier row' : null);
     if (why) { x.bad = why; bad.push({ row: x.row + 1, reason: why }); }
     else if (testNums.has(normalisePhone(x.phone))) { tests += 1; x.test = true; }
     seen.add(x.phone);
@@ -1874,8 +1967,8 @@ on('GET', '/api/calls/:id', ({ res, p }) => {
   // Analysis runs on its own the first time a call with talk is read (no button needed).
   if (!analyses[c.call_id] && c.num_turns && c.status === 'completed') analyses[c.call_id] = analyse(c);
   // Which campaign contact this call belongs to, so the page can show its rows, dials and neighbours.
-  const camp = c.campaign_id && campaignById(c.campaign_id);
-  const owner = camp?.contacts.find((x) => x.call_id === c.call_id || (x.attempts_detail || []).some((t) => t.call_id === c.call_id));
+  const camp = c.campaign_id ? campaignById(c.campaign_id) : null;
+  const owner = camp?.contacts?.find((x) => x.call_id === c.call_id || (x.attempts_detail || []).some((t) => t.call_id === c.call_id)) || null;
   json(res, 200, { ...c, summary: plainSummary(c), no_answers: owner ? noAnswers(owner) : null, answers_source: owner?.answers_source || c.answers_source || null, analysis: analyses[c.call_id] || null, contact_ref: owner ? { campaign_id: camp.campaign_id, primary_id: owner.primary_id } : null });
 });
 on('GET', '/api/calls/:id/transcript.txt', ({ res, p }) => {
@@ -1892,6 +1985,30 @@ on('POST', '/api/calls/:id/analyze', ({ res, p }) => {
   setTimeout(() => json(res, 200, (analyses[c.call_id] = analyse(c))), 1200);
 });
 on('GET', '/api/live', ({ res }) => json(res, 200, { call: liveCall }));
+on('POST', '/api/live/stop', ({ res }) => {
+  if (!liveCall) return json(res, 200, { stopped: false, call_id: null });
+  const a = agentByKey(liveCall.agent);
+  const outputs = outputsOf(liveCall) || schemaOutputsFor(a, liveCall.context || {});
+  if (!outputsOf(liveCall)) liveCall.events.push({ kind: 'TOOL_CALL', tool: 'submit_call_outputs', args: outputs, ts: nowIso() });
+  Object.assign(liveCall, {
+    status: 'completed',
+    ended_at: nowIso(),
+    duration_seconds: Math.max(1, Math.round((Date.now() - Date.parse(liveCall.started_at)) / 1000)),
+    summary: summarise(outputs, liveCall.num_turns, liveCall.events.some((x) => x.kind === 'USER_TURN')),
+    outputs,
+    tools_called: ['submit_call_outputs'],
+    total_tokens: Math.max(1, liveCall.num_turns) * 13000,
+    telephony_provider: 'ozonetel',
+    recording_source: 'ozonetel',
+    recording_url: '',
+    disconnect_reason: 'operator_hangup',
+    contact_name: liveCall.contact_name || a?.label || '',
+  });
+  const callId = liveCall.call_id;
+  calls.push(liveCall);
+  liveCall = null;
+  json(res, 200, { stopped: true, call_id: callId });
+});
 
 // Agents
 on('GET', '/webrtc/agents', ({ res, q }) => json(res, 200, agents.filter(inOrg(q)).map(testerAgent)));
