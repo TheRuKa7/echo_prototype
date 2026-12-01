@@ -6,6 +6,7 @@ const INPUT_TYPES = [
   { key: 'string', label: 'Text', glyph: 'T' },
   { key: 'number', label: 'Number', glyph: '#' },
   { key: 'phone', label: 'Phone', glyph: '☎' },
+  { key: 'email', label: 'Email', glyph: '@' },
   { key: 'boolean', label: 'Yes/No', glyph: '◐' },
   { key: 'date', label: 'Date', glyph: 'D' },
 ];

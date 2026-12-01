@@ -190,13 +190,13 @@ export function piAgent(now) {
       input: {
         mode: 'builtin',
         preset: 'pi_open_lines_to_single_row',
-        url: '',
+        webhook_url: '',
         note: 'Converts PI 1_PI_Original_Input_Open_Lines.xlsx (1 row/PO line) into 2_System_Compatible_Input_Single_Row_Single_Call.xlsx (max 8 lines/call, sorted by flow urgency).',
       },
       output: {
         mode: 'builtin',
         preset: 'pi_call_results_to_7sheet',
-        url: '',
+        webhook_url: '',
         note: 'Expands Call_Results + line_outcomes_json back into 4_PI_Final_Output_Campaign_Result.xlsx (7 sheets, 60 columns, SOW v1.2 KPIs).',
       },
     },

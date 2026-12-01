@@ -373,7 +373,7 @@ const blankToolPolicy = (): ToolPolicy => ({
   timeout_s: 6, wait_line: 'One moment.', retry_lookups: 1, tools: {},
 });
 const TYPE_GLYPH: Record<string, string> = {
-  string: 'T', number: '#', boolean: '◐', enum: '⋮≡', list: '≡', phone: '☎', date: 'D',
+  string: 'T', number: '#', boolean: '◐', enum: '⋮≡', list: '≡', phone: '☎', email: '@', date: 'D',
 };
 
 /**
@@ -445,6 +445,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     { key: 'string', label: 'Text', glyph: 'T' },
     { key: 'number', label: 'Number', glyph: '9' },
     { key: 'phone', label: 'Phone', glyph: '#' },
+    { key: 'email', label: 'Email', glyph: '@' },
     { key: 'boolean', label: 'Boolean', glyph: '?' },
     { key: 'date', label: 'Date', glyph: 'D' },
   ];
@@ -743,8 +744,23 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
   openNodeModal(key: AgentNode): void {
     this.selectNode(key);
+    this.error.set('');
+    this.sheetInferMsg.set('');
+    this.convTestResult.set(null);
+    this.enrichTestResult.set(null);
+    this.waTestResult.set(null);
     this.activeModal.set(key);
     if (key === 'prompt') this.agentPane.set('prompt');
+  }
+  closeNodeModal(): void {
+    this.activeModal.set(null);
+    this.kbLimitsOpen.set(false);
+    this.addMenu.set(null);
+    this.error.set('');
+    this.sheetInferMsg.set('');
+    this.convTestResult.set(null);
+    this.enrichTestResult.set(null);
+    this.waTestResult.set(null);
   }
   openFieldModal(kind: FieldKind, index: number): void {
     const list = kind === 'input' ? this.inputs() : this.outputs();
@@ -1072,13 +1088,30 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       const prev = r.converters || blankConverters();
       const base = { ...blankConverterSide(side), ...(prev[side] || {}) };
       const merged: SheetConverterConfig = { ...base, ...c };
-      if (merged.mode === 'builtin' && !merged.preset) {
-        merged.preset = side === 'input' ? this.INPUT_CONVERTER_PRESETS[0].key : this.OUTPUT_CONVERTER_PRESETS[0].key;
+      if (merged.mode === 'builtin') {
+        const list = side === 'input' ? this.INPUT_CONVERTER_PRESETS : this.OUTPUT_CONVERTER_PRESETS;
+        if (!list.some((p) => p.key === merged.preset)) {
+          merged.preset = list[0]?.key || '';
+        }
       }
-      if (merged.mode === 'script' && !String(merged.script_code || '').trim()) {
+      if (c.mode === 'script' && !('script_code' in c) && !String(merged.script_code || '').trim()) {
         merged.script_code = this.buildScriptFromConfig(side, merged.script_format || 'python', merged.builder || blankConverterBuilder(side));
       }
       return { ...r, converters: { ...prev, [side]: merged } };
+    });
+  }
+  setScriptFormat(side: 'input' | 'output', fmt: 'python' | 'yaml' | 'json'): void {
+    const cur = this.converters()[side] || blankConverterSide(side);
+    const ext = fmt === 'python' ? 'py' : fmt;
+    const baseName = (cur.script_filename || `${this.key || 'agent'}_${side}_converter.${ext}`).replace(/\.(py|ya?ml|json|txt)$/i, '');
+    const code = this.buildScriptFromConfig(side, fmt, cur.builder || blankConverterBuilder(side));
+    this.convTestResult.set(null);
+    this.error.set('');
+    this.patchConverter(side, {
+      mode: 'script',
+      script_format: fmt,
+      script_filename: `${baseName}.${ext}`,
+      script_code: code,
     });
   }
   patchConverterBuilder(side: 'input' | 'output', patchCfg: Partial<ConverterBuilderConfig>): void {
@@ -1172,7 +1205,10 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     const spec = this.converterSpecObj(side, b);
     if (format === 'json') return JSON.stringify(spec, null, 2);
     if (format === 'yaml') return toYamlStr(spec);
-    const specJson = JSON.stringify(spec, null, 2).replace(/true/g, 'True').replace(/false/g, 'False').replace(/null/g, 'None');
+    const specJson = JSON.stringify(spec, null, 2).replace(
+      /"(?:\\.|[^"\\])*"|\b(true|false|null)\b/g,
+      (m, lit) => (lit === 'true' ? 'True' : lit === 'false' ? 'False' : lit === 'null' ? 'None' : m),
+    );
     if (side === 'input') {
       return [
         '# Echo Input Converter (Python 3)',
@@ -1344,6 +1380,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.route.paramMap.subscribe(params => {
       this.key = params.get('key') || '';
+      this.closeNodeModal();
       if (this.key) {
         this.restoreNode();
         this.load();

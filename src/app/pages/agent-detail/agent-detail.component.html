@@ -218,14 +218,14 @@
   <!-- ── Node Modals (replacing permanent right sidebar) ───────────────────────── -->
 
   @if (activeModal() === 'inputs') {
-    <div class="modal-backdrop" (click)="activeModal.set(null)">
+    <div class="modal-backdrop" (click)="closeNodeModal()">
       <div class="modal agent-modal ad-modal-md" role="dialog" aria-modal="true" aria-label="Pre-call inputs and sheet grouping" (click)="$event.stopPropagation()">
         <div class="modal-head">
           <div>
             <div class="modal-title">Pre-call inputs &amp; sheet grouping</div>
             <div class="modal-sub">Upload a sample sheet to auto-detect columns, configure webhook enrichment, or attach an input converter.</div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+          <div class="ad-head-actions">
             <input #inSheetFile type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden (change)="onInputSheetPicked($event)" />
             @if (inputsTab() === 'fields') {
               <button type="button" class="btn btn-sm" [disabled]="sheetInferBusy()" (click)="inSheetFile.click()" title="Upload .xlsx or .csv to detect columns automatically">
@@ -242,10 +242,11 @@
                 }
               </div>
             }
-            <button type="button" class="btn-icon" aria-label="Close" (click)="activeModal.set(null)"><app-icon name="close" [size]="16"></app-icon></button>
+            <button type="button" class="btn-icon" aria-label="Close" (click)="closeNodeModal()"><app-icon name="close" [size]="16"></app-icon></button>
           </div>
         </div>
         <div class="modal-body ad-modal-body">
+          @if (error()) { <div class="note bad" role="alert">{{ error() }}</div> }
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:2px">
             <div class="seg" role="tablist" aria-label="Input setup sections">
               <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'fields'" [class.on]="inputsTab() === 'fields'" (click)="setInputsTab('fields')">Fields ({{ inputs().length }})</button>
@@ -474,7 +475,7 @@
                     <button type="button" class="btn btn-sm" (click)="addClassifyRule()"><app-icon name="plus" [size]="12"></app-icon> Add rule</button>
                   </div>
                   @for (rule of classifyRules(); track $index; let ri = $index) {
-                    <div style="display:grid; grid-template-columns:1.1fr 120px 1fr 1.1fr 30px; gap:6px; align-items:center">
+                    <div class="conv-rule-row">
                       <input class="input mono" [ngModel]="rule.column" (ngModelChange)="patchClassifyRule(ri, {column: $event})" placeholder="Column (e.g. final_cdd)" />
                       <select class="select" [ngModel]="rule.op" (ngModelChange)="patchClassifyRule(ri, {op: $event})">
                         <option value="equals">equals</option>
@@ -541,9 +542,9 @@
                 <input #inConvFile type="file" accept=".py,.yaml,.yml,.json,.txt" hidden (change)="onConverterScriptUploaded('input', $event)" />
                 <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center">
                   <div class="seg" role="group" aria-label="Script format">
-                    <button type="button" [class.on]="converters().input.script_format === 'python'" (click)="patchConverter('input', {script_format: 'python'})">Python (.py)</button>
-                    <button type="button" [class.on]="converters().input.script_format === 'yaml'" (click)="patchConverter('input', {script_format: 'yaml'})">YAML (.yaml)</button>
-                    <button type="button" [class.on]="converters().input.script_format === 'json'" (click)="patchConverter('input', {script_format: 'json'})">JSON (.json)</button>
+                    <button type="button" [class.on]="converters().input.script_format === 'python'" (click)="setScriptFormat('input', 'python')">Python (.py)</button>
+                    <button type="button" [class.on]="converters().input.script_format === 'yaml'" (click)="setScriptFormat('input', 'yaml')">YAML (.yaml)</button>
+                    <button type="button" [class.on]="converters().input.script_format === 'json'" (click)="setScriptFormat('input', 'json')">JSON (.json)</button>
                   </div>
                   <div style="display:flex; gap:6px; flex-wrap:wrap">
                     <button type="button" class="btn btn-sm" (click)="inConvFile.click()"><app-icon name="upload" [size]="12"></app-icon> Upload script</button>
@@ -599,23 +600,23 @@
         </div>
         <div class="modal-foot">
           <span class="row-sub">
-            {{ inputs().length }} input{{ inputs().length === 1 ? '' : 's' }}@if (enrichment().enabled) { · Enrichment on ({{ enrichment().mode === 'fanout' ? '1:N' : '1:1' }}) }@if (converters().input.mode !== 'none') { · Converter: {{ converters().input.mode }} }
+            {{ inputs().length }} input{{ inputs().length === 1 ? '' : 's' }}@if (enrichment().enabled) { · Enrichment on ({{ enrichment().mode === 'fanout' ? '1:N' : '1:1' }}) }@if (converterModeLabel('input')) { · Converter: {{ converterModeLabel('input') }} }
           </span>
-          <button type="button" class="btn btn-primary" (click)="activeModal.set(null)">Done</button>
+          <button type="button" class="btn btn-primary" (click)="closeNodeModal()">Done</button>
         </div>
       </div>
     </div>
   }
 
   @if (activeModal() === 'outputs') {
-    <div class="modal-backdrop" (click)="activeModal.set(null)">
+    <div class="modal-backdrop" (click)="closeNodeModal()">
       <div class="modal agent-modal ad-modal-md" role="dialog" aria-modal="true" aria-label="Post-call extraction" (click)="$event.stopPropagation()">
         <div class="modal-head">
           <div>
             <div class="modal-title">Post-call extraction</div>
             <div class="modal-sub">Define answers to capture from calls, import columns from an output template, or attach an output converter.</div>
           </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap">
+          <div class="ad-head-actions">
             <input #outSheetFile type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden (change)="onOutputSheetPicked($event)" />
             @if (outputsTab() === 'fields') {
               <button type="button" class="btn btn-sm" [disabled]="sheetInferBusy()" (click)="outSheetFile.click()" title="Upload expected output .xlsx or .csv to add answer columns">
@@ -632,10 +633,11 @@
                 }
               </div>
             }
-            <button type="button" class="btn-icon" aria-label="Close" (click)="activeModal.set(null)"><app-icon name="close" [size]="16"></app-icon></button>
+            <button type="button" class="btn-icon" aria-label="Close" (click)="closeNodeModal()"><app-icon name="close" [size]="16"></app-icon></button>
           </div>
         </div>
         <div class="modal-body ad-modal-body">
+          @if (error()) { <div class="note bad" role="alert">{{ error() }}</div> }
           <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:2px">
             <div class="seg" role="tablist" aria-label="Output setup sections">
               <button type="button" role="tab" [attr.aria-selected]="outputsTab() === 'fields'" [class.on]="outputsTab() === 'fields'" (click)="setOutputsTab('fields')">Fields ({{ outputs().length }})</button>
@@ -761,7 +763,7 @@
                       <button type="button" class="btn btn-sm" (click)="addOutputSheetRule()"><app-icon name="plus" [size]="12"></app-icon> Add sheet</button>
                     </div>
                     @for (sh of outputSheets(); track $index; let si = $index) {
-                      <div style="display:grid; grid-template-columns:1fr 1fr 1.4fr 30px; gap:6px; align-items:center">
+                      <div class="conv-sheet-row">
                         <input class="input" [ngModel]="sh.name" (ngModelChange)="patchOutputSheetRule(si, {name: $event})" placeholder="Sheet name" />
                         <input class="input mono" [ngModel]="sh.filter" (ngModelChange)="patchOutputSheetRule(si, {filter: $event})" placeholder="Row filter" />
                         <input class="input mono" [ngModel]="sh.columns" (ngModelChange)="patchOutputSheetRule(si, {columns: $event})" placeholder="Columns" />
@@ -782,9 +784,9 @@
                 <input #outConvFile type="file" accept=".py,.yaml,.yml,.json,.txt" hidden (change)="onConverterScriptUploaded('output', $event)" />
                 <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center">
                   <div class="seg" role="group" aria-label="Output script format">
-                    <button type="button" [class.on]="converters().output.script_format === 'python'" (click)="patchConverter('output', {script_format: 'python'})">Python (.py)</button>
-                    <button type="button" [class.on]="converters().output.script_format === 'yaml'" (click)="patchConverter('output', {script_format: 'yaml'})">YAML (.yaml)</button>
-                    <button type="button" [class.on]="converters().output.script_format === 'json'" (click)="patchConverter('output', {script_format: 'json'})">JSON (.json)</button>
+                    <button type="button" [class.on]="converters().output.script_format === 'python'" (click)="setScriptFormat('output', 'python')">Python (.py)</button>
+                    <button type="button" [class.on]="converters().output.script_format === 'yaml'" (click)="setScriptFormat('output', 'yaml')">YAML (.yaml)</button>
+                    <button type="button" [class.on]="converters().output.script_format === 'json'" (click)="setScriptFormat('output', 'json')">JSON (.json)</button>
                   </div>
                   <div style="display:flex; gap:6px; flex-wrap:wrap">
                     <button type="button" class="btn btn-sm" (click)="outConvFile.click()"><app-icon name="upload" [size]="12"></app-icon> Upload script</button>
@@ -848,7 +850,7 @@
             <app-icon name="sparkles" [size]="12"></app-icon>
             <span>Model: {{ extractionModelLabel() }}</span>
           </button>
-          <button type="button" class="btn btn-primary" (click)="activeModal.set(null)">Done</button>
+          <button type="button" class="btn btn-primary" (click)="closeNodeModal()">Done</button>
         </div>
       </div>
     </div>
@@ -996,7 +998,7 @@
   }
 
   @if (activeModal() === 'knowledge') {
-    <div class="modal-backdrop" (click)="kbLimitsOpen.set(false); activeModal.set(null)">
+    <div class="modal-backdrop" (click)="closeNodeModal()">
       <div class="modal agent-modal ad-modal-md" role="dialog" aria-modal="true" aria-label="Knowledge documents" (click)="$event.stopPropagation(); kbLimitsOpen.set(false)">
         <div class="modal-head">
           <div class="kb-head-block">
@@ -1050,10 +1052,11 @@
               </div>
             </div>
           </div>
-          <button type="button" class="btn-icon" aria-label="Close" (click)="kbLimitsOpen.set(false); activeModal.set(null)"><app-icon name="close" [size]="16"></app-icon></button>
+          <button type="button" class="btn-icon" aria-label="Close" (click)="closeNodeModal()"><app-icon name="close" [size]="16"></app-icon></button>
         </div>
 
         <div class="modal-body ad-modal-body">
+          @if (error()) { <div class="note bad" role="alert">{{ error() }}</div> }
           <div class="kb-toolbar">
             <div class="seg" role="group" aria-label="Reference scope">
               <button type="button" [class.on]="refScope() === 'campaign'" [attr.aria-pressed]="refScope() === 'campaign'" (click)="refScope.set('campaign')">Campaign</button>
@@ -1160,7 +1163,7 @@
         </div>
         <div class="modal-foot">
           <span class="row-sub">{{ references().length }} source{{ references().length === 1 ? '' : 's' }} · {{ kbUsage().files + kbUsage().texts + kbUsage().urls }} actions in 30d</span>
-          <button type="button" class="btn btn-primary" (click)="kbLimitsOpen.set(false); activeModal.set(null)">Done</button>
+          <button type="button" class="btn btn-primary" (click)="closeNodeModal()">Done</button>
         </div>
       </div>
     </div>
@@ -1369,7 +1372,7 @@
   }
 
   @if (activeModal() === 'results') {
-    <div class="modal-backdrop" (click)="activeModal.set(null)">
+    <div class="modal-backdrop" (click)="closeNodeModal()">
       <div class="modal agent-modal ad-modal-lg" role="dialog" aria-modal="true" aria-label="Post-call functions" (click)="$event.stopPropagation()">
         <div class="modal-head">
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap">
@@ -1379,9 +1382,10 @@
               <button type="button" role="tab" [attr.aria-selected]="postPane() === 'sync'" [class.on]="postPane() === 'sync'" (click)="postPane.set('sync')">System sync</button>
             </div>
           </div>
-          <button type="button" class="btn-icon" aria-label="Close" (click)="activeModal.set(null)"><app-icon name="close" [size]="16"></app-icon></button>
+          <button type="button" class="btn-icon" aria-label="Close" (click)="closeNodeModal()"><app-icon name="close" [size]="16"></app-icon></button>
         </div>
         <div class="modal-body ad-modal-body">
+          @if (error()) { <div class="note bad" role="alert">{{ error() }}</div> }
           @if (postPane() === 'whatsapp') {
             <div class="wa-modal-grid">
               <div class="wa-insp">

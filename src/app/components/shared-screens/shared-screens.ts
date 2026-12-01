@@ -437,9 +437,9 @@ export class PreviewBlockedComponent {
         @else {
           <div class="s-pager">
             <select class="cl-fi cl-psize" [value]="pageSize()" (change)="setPageSize(+$any($event.target).value)" aria-label="Rows per page">
-              <option [value]="25">25 / page</option>
-              <option [value]="50">50 / page</option>
-              <option [value]="100">100 / page</option>
+              <option [value]="25" [selected]="pageSize() === 25">25 / page</option>
+              <option [value]="50" [selected]="pageSize() === 50">50 / page</option>
+              <option [value]="100" [selected]="pageSize() === 100">100 / page</option>
             </select>
             <button type="button" class="s-btn cl-act" [disabled]="page() === 0" (click)="go(-1)">Newer</button>
             <span>{{ page() * pageSize() + 1 }}–{{ page() * pageSize() + filteredRows().length }} of {{ total() }}</span>

@@ -265,20 +265,19 @@ function agentDefaults(a) {
   if (!a.engine || !String(a.engine.s2s || a.engine.stt || '').includes('-')) a.engine = { preset: 'balanced', mode: 'pipeline', stt: 'saaras-v4', stt_fallback: 'soniox-stt-rt-v5', llm: 'gpt-6-luna', fallback: 'deepseek-v4.1-flash', tts: 'bulbul-v3', tts_fallback: 'sonic-3.6', realtime_alt: 'gemini-3.8-live', turn_detector: 'livekit', voice: 'anushka (female)' };
   a.data_enrichment ||= {
     enabled: false,
-    preset: 'supplier_contact',
-    lookup_key: (a.input_variables || [])[0]?.key || 'supplier_code',
-    url: 'https://erp.example.com/api/echo/enrich',
-    method: 'POST',
-    auth_type: 'bearer',
     mode: 'single',
+    lookup_key: (a.input_variables || [])[0]?.key || 'supplier_code',
+    webhook_url: 'https://erp.example.com/api/echo/enrich',
+    method: 'POST',
+    auth_header: '',
     common_fields: ['phone_number', 'supplier_name', 'email'],
-    fanout_path: 'spocs',
+    fanout_field: 'spocs',
     fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
-    max_calls_per_row: 4,
+    sample_lookup_value: 'SUP-10482',
   };
   a.converters ||= {
-    input: { mode: 'none', preset: 'custom', url: '', note: '' },
-    output: { mode: 'none', preset: 'custom', url: '', note: '' },
+    input: { mode: 'none', preset: '', webhook_url: '', note: '' },
+    output: { mode: 'none', preset: '', webhook_url: '', note: '' },
   };
   return a;
 }
@@ -2045,7 +2044,9 @@ on('POST', '/api/agents/:key/infer-sheet', ({ req, res, p, raw: buf }) => {
   const form = multipart(req, buf);
   if (!form.file?.content) return fail(res, 400, 'Upload an .xlsx, .xls or .csv file');
   const kind = form.kind === 'output' ? 'output' : 'input';
-  const rows = readTable(form.file.filename, form.file.content);
+  let rows;
+  try { rows = readTable(form.file.filename, form.file.content); }
+  catch { return fail(res, 400, 'Could not read that spreadsheet. Upload a valid .xlsx or .csv file.'); }
   const [head = [], ...data] = rows;
   if (!head.length) return fail(res, 400, 'Could not find header columns in the first row');
   const seen = {};
