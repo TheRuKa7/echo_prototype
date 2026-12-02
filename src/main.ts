@@ -30,10 +30,13 @@ async function startDemoMock(): Promise<void> {
   // The worker's URL carries this build's bundle hash, so a new deploy replaces an old worker straight away
   // (the same URL would keep the old one answering until the browser's own update check).
   const build = (document.querySelector('script[src*="main-"]') as HTMLScriptElement | null)?.src.match(/main-([A-Z0-9]+)\.js/i)?.[1] || 'dev';
-  await navigator.serviceWorker.register(new URL(`mock-sw.js?v=${build}`, document.baseURI));
+  const reg = await navigator.serviceWorker.register(new URL(`mock-sw.js?v=${build}`, document.baseURI));
   await navigator.serviceWorker.ready;
-  if (!navigator.serviceWorker.controller) {
-    await new Promise((done) => navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }));
+  if (!navigator.serviceWorker.controller || reg.installing || reg.waiting) {
+    await Promise.race([
+      new Promise<void>((done) => navigator.serviceWorker.addEventListener('controllerchange', () => done(), { once: true })),
+      new Promise<void>((done) => setTimeout(done, 2500)),
+    ]);
   }
 }
 

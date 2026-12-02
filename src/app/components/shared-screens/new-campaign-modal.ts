@@ -255,10 +255,10 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
             @if (checking()) {
               <div class="nm-hero" aria-live="polite" role="status">
                 <div class="nm-hero-n" style="align-items:center">
-                  <span>Converting sheet &amp; enriching lookups…</span>
+                  <span>Checking &amp; preparing sheet…</span>
                   <i class="nm-ind" aria-hidden="true"></i>
                 </div>
-                <p class="nm-hero-s">1. Reading rows → 2. Running input converter &amp; webhook enrichment → 3. Building agent call inputs</p>
+                <p class="nm-hero-s">Reading rows, applying agent rules &amp; lookups, and building outbound call inputs</p>
               </div>
             }
             @if (kept(); as p) {
@@ -293,6 +293,9 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
                           {{ c.key }} ({{ c.source === 'lookup' ? 'Lookup' : c.source === 'enriched_fanout' ? 'Enriched 1:N' : 'Enriched' }})
                         </span>
                       }
+                      @if (extraEnrichedCount(cv) > 0) {
+                        <span class="nm-pill">+{{ extraEnrichedCount(cv) }} more</span>
+                      }
                     </div>
                   }
                   @if (showConvPreview() && cv.agent_inputs_preview?.length) {
@@ -304,7 +307,7 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
                           </thead>
                           <tbody>
                             @for (row of cv.agent_inputs_preview; track $index) {
-                              <tr>@for (col of convCols(cv); track col) { <td>{{ row[col] || '—' }}</td> }</tr>
+                              <tr>@for (col of convCols(cv); track col) { <td>{{ row[col] !== '' && row[col] != null ? row[col] : '—' }}</td> }</tr>
                             }
                           </tbody>
                         </table>
@@ -493,6 +496,9 @@ export class NewCampaignComponent {
   protected enrichedTags(cv: WizardConversionPreview) {
     return (cv.agent_input_columns || []).filter((c) => c.source !== 'sheet').slice(0, 8);
   }
+  protected extraEnrichedCount(cv: WizardConversionPreview): number {
+    return Math.max(0, (cv.agent_input_columns || []).filter((c) => c.source !== 'sheet').length - 8);
+  }
   protected isEnrichedCol(cv: WizardConversionPreview, col: string): boolean {
     return !!(cv.agent_input_columns || []).find((c) => c.key === col && (c.source === 'enriched' || c.source === 'enriched_fanout'));
   }
@@ -515,7 +521,7 @@ export class NewCampaignComponent {
     const k = this.check(); if (!k) return '';
     if (!k.rows) return 'No rows found in this file. Fill in the template and upload it again.';
     if (k.matched && !k.matched.length) return 'This is not the template for this agent: none of its columns were found. Download the template, fill it in and upload again.';
-    if (k.missing.some((c) => /phone|mobile/i.test(c))) return 'The phone column is missing. Every row needs a phone number: add the column and upload again.';
+    if (k.missing.some((c) => /phone|mobile/i.test(c))) return 'The phone column is missing. Add a phone column (or enable Input Enrichment in Tools) and upload again.';
     return '';
   });
   protected readonly canContinue = computed(() => !this.fileWrong() && (this.check()?.will_dial ?? 0) > 0);
@@ -539,7 +545,7 @@ export class NewCampaignComponent {
     });
     // When the campaign should be done: from now, or from the picked slot.
     effect(() => {
-      const on = this.step() === 2; const mode = this.mode(); const slot = this.slot(); const country = this.country(); const calls = this.check()?.will_dial ?? 0;
+      const on = this.step() === 2; const mode = this.mode(); const slot = this.slot(); const country = this.country(); const calls = this.check()?.calls ?? this.check()?.will_dial ?? 0;
       untracked(() => { if (!on || !calls) return; if (mode === 'later' && !slot) { this.est.set(null); return; }
         const my = ++this.estSeq; this.source().estimate({ calls, when: mode === 'now' ? 'now' : slot, country }).then((e) => { if (my === this.estSeq) this.est.set(e); }).catch(() => { if (my === this.estSeq) this.est.set(null); }); });
     });

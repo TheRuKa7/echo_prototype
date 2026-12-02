@@ -136,7 +136,7 @@ export class LoginComponent {
 
   async signInSso(provider: 'microsoft' | 'google'): Promise<void> {
     if (this.busy()) return;
-    const ssoEmail = provider === 'microsoft' ? 'rushil.kaul@moglix.com' : 'admin@example.com';
+    const ssoEmail = 'admin@example.com';
     await this.authenticate(() => this.api.login(ssoEmail, '', provider));
   }
 

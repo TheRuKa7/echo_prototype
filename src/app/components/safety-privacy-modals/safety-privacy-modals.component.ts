@@ -24,47 +24,47 @@ export interface PiiGroup {
 
 export const PII_GROUPS: PiiGroup[] = [
   {
-    title: 'Identity Information',
+    title: 'Identity information',
     items: [
-      { key: 'person_name', label: 'Person Name' },
-      { key: 'date_of_birth', label: 'Date Of Birth' },
-      { key: 'customer_account_number', label: 'Customer Account Number' },
+      { key: 'person_name', label: 'Person name' },
+      { key: 'date_of_birth', label: 'Date of birth' },
+      { key: 'customer_account_number', label: 'Customer account number' },
     ],
   },
   {
-    title: 'Contact Information',
+    title: 'Contact information',
     items: [
       { key: 'address', label: 'Address' },
       { key: 'email', label: 'Email' },
-      { key: 'phone_number', label: 'Phone Number' },
+      { key: 'phone_number', label: 'Phone number' },
     ],
   },
   {
-    title: 'Government Identifiers',
+    title: 'Government identifiers',
     items: [
       { key: 'ssn', label: 'SSN' },
       { key: 'passport', label: 'Passport' },
-      { key: 'driver_license', label: 'Driver License' },
+      { key: 'driver_license', label: "Driver's license" },
     ],
   },
   {
-    title: 'Financial Information',
+    title: 'Financial information',
     items: [
-      { key: 'credit_card', label: 'Credit Card' },
-      { key: 'bank_account', label: 'Bank Account' },
+      { key: 'credit_card', label: 'Credit card' },
+      { key: 'bank_account', label: 'Bank account' },
     ],
   },
   {
-    title: 'Security Credentials',
+    title: 'Security credentials',
     items: [
       { key: 'password', label: 'Password' },
-      { key: 'pin', label: 'Pin' },
+      { key: 'pin', label: 'PIN' },
     ],
   },
   {
-    title: 'Health Information',
+    title: 'Health information',
     items: [
-      { key: 'medical_id', label: 'Medical Id' },
+      { key: 'medical_id', label: 'Medical ID' },
     ],
   },
 ];

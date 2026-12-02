@@ -157,7 +157,7 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
                 <span class="tag ok">{{ s.residency.region }}</span>
                 <div style="margin-left:auto; display:flex; gap:8px; align-items:center">
                   <button type="button" class="btn btn-sm" (click)="resetSec()" [disabled]="!secDirty()">Undo</button>
-                  <button type="button" class="btn btn-sm btn-primary" (click)="saveSec()" [disabled]="!secDirty() || secBusy()">{{ secBusy() ? 'Saving…' : 'Save PII settings' }}</button>
+                  <button type="button" class="btn btn-sm btn-primary" (click)="saveSec()" [disabled]="!secDirty() || secBusy()">{{ secBusy() ? 'Saving…' : 'Save compliance settings' }}</button>
                 </div>
               }
             </div>
@@ -287,25 +287,25 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
                 </div>
               </div>
 
-              <div class="st-vis-card ok">
+              <div class="st-vis-card" [class.ok]="!!h()" [class.bad]="!h()">
                 <div class="st-vis-top">
                   <span class="st-ring" aria-hidden="true"><i></i></span>
                   <b>Storage</b>
-                  <span class="mono st-vis-num">{{ h()?.storage || 'mongo' }}</span>
+                  <span class="mono st-vis-num">{{ h() ? 'Connected' : 'Offline' }}</span>
                 </div>
                 <div class="st-bars" aria-hidden="true">
-                  @for (i of [1,2,3,4,5]; track i) { <i class="on"></i> }
+                  @for (i of [1,2,3,4,5]; track i) { <i [class.on]="!!h()"></i> }
                 </div>
               </div>
 
-              <div class="st-vis-card ok">
+              <div class="st-vis-card" [class.ok]="!!h()" [class.bad]="!h()">
                 <div class="st-vis-top">
                   <span class="st-ring" aria-hidden="true"><i></i></span>
                   <b>Workspace</b>
                   <span class="mono st-vis-num">{{ isAgentAdmin() ? 'Admin' : 'Member' }}</span>
                 </div>
                 <div class="st-bars" aria-hidden="true">
-                  @for (i of [1,2,3,4,5]; track i) { <i class="on"></i> }
+                  @for (i of [1,2,3,4,5]; track i) { <i [class.on]="!!h()"></i> }
                 </div>
               </div>
             </div>

@@ -656,7 +656,13 @@ function campaignRows(c) {
 function plainSummary(c) {
   const out = c.outputs || outputsOf(c);
   if (out && Object.keys(out).length) {
-    const note = Object.values(out).filter((v) => typeof v === 'string' && v.length > 40).sort((p, q) => q.length - p.length)[0];
+    const looksLikeJson = (s) => /^\s*[\[{]/.test(String(s || ''));
+    const preferred = [out.call_summary, out.summary, out.agent_remarks, out.detailed_remarks, out.status_reason]
+      .find((v) => typeof v === 'string' && v.trim() && !looksLikeJson(v));
+    const note = preferred || Object.entries(out)
+      .filter(([k, v]) => !/_json$|payload/i.test(k) && typeof v === 'string' && v.trim().length > 20 && !looksLikeJson(v))
+      .map(([, v]) => v.trim())
+      .sort((p, q) => q.length - p.length)[0];
     const n = Object.values(out).filter((v) => v !== '' && v != null && !(Array.isArray(v) && !v.length)).length;
     if (c.answers_source === 'transcript') return `Hung up before answering. ${n} answer${n === 1 ? '' : 's'} read from the transcript`;
     return note || `${n} answer${n === 1 ? '' : 's'} saved`;

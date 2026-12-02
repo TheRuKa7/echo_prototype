@@ -100,7 +100,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
             </div>
             <div class="cr-kpi">
               <div class="cr-kpi-top">
-                <span><i [class]="'cr-dot ' + costTone(tm?.wall?.cost_per_goal_inr, 18, 28)"></i> Cost / goal</span>
+                <span><i [class]="'cr-dot ' + costTone(tm?.wall?.cost_per_goal_inr, 15, 25)"></i> Cost / goal</span>
                 <app-hint text="Total spend ÷ Successful outcomes (Positive + Partial + Callback). Target: <= ₹15/goal."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ tm?.wall?.cost_per_goal_inr != null ? ('₹' + tm?.wall?.cost_per_goal_inr) : '—' }}</div>
@@ -119,7 +119,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
           <div class="card">
             <div class="card-head">
               <span class="card-title">Calling funnel</span>
-              <span class="mt-muted">{{ num(rep.headline.uploaded) }} uploaded · {{ num(rep.headline.campaigns) }} campaigns</span>
+              <span class="mt-muted">{{ num(rep.headline.uploaded) }} uploaded · {{ num(rep.headline.campaigns) }} campaign{{ rep.headline.campaigns === 1 ? '' : 's' }}</span>
             </div>
             <div class="mt-funnel-strip">
               <div class="mt-fstep"><span>Uploaded</span><b>{{ num(rep.headline.uploaded) }}</b><small>100%</small></div>
@@ -303,7 +303,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
             <div class="card mt-pad">
               <div class="cr-thead">
                 <span>Cascade steps (per-step health)</span>
-                <span class="mono" style="font-size:11px">org_moglix platform</span>
+                <span class="mono" style="font-size:11px">Platform telemetry</span>
               </div>
               <div class="scroll-x">
                 <table class="cr-st-tbl">

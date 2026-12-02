@@ -239,7 +239,7 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
     if (e.mode === 's2s') return this.stsModels().find((x) => x.id === e.s2s)?.voices || [];
     return this.modelList('tts').find((x) => x.id === e.tts)?.voices || [];
   });
-  modeLabel = computed(() => this.engine().mode === 's2s' ? 'Live' : 'Cascade');
+  modeLabel = computed(() => this.engine().mode === 's2s' ? 'Speech-to-Speech' : 'Cascade');
   engineLine = computed(() => {
     const e = this.engine();
     const name = (kind: string, id?: string) => (this.modelList(kind).find((x) => x.id === id)?.label || id || 'Default').split(' · ')[0].replace(/\s*\(.*?\)/g, '');

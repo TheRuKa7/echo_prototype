@@ -85,7 +85,7 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
 
                 <label class="field">
                   <span class="field-label">Description</span>
-                  <textarea class="input tm-ta" rows="2" [ngModel]="d.description || ''" (ngModelChange)="patch({ description: $event })" placeholder="Describe what this function does and when the agent should call it. Type {{ to add dynamic variables." aria-label="Custom function description"></textarea>
+                  <textarea class="input tm-ta" rows="2" [ngModel]="d.description || ''" (ngModelChange)="patch({ description: $event })" placeholder="Describe what this function does and when the agent should call it." aria-label="Custom function description"></textarea>
                 </label>
 
                 <div class="field">
@@ -94,7 +94,7 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
                     <select class="select tm-method" [ngModel]="d.method || 'POST'" (ngModelChange)="patch({ method: $event })" aria-label="HTTP method">
                       @for (hm of HTTP_METHODS; track hm) { <option [value]="hm">{{ hm }}</option> }
                     </select>
-                    <input class="input mono tm-url" [ngModel]="d.url || ''" (ngModelChange)="patch({ url: $event })" placeholder="URL of the custom function. Type {{ to add dynamic variables." aria-label="API endpoint URL" />
+                    <input class="input mono tm-url" [ngModel]="d.url || ''" (ngModelChange)="patch({ url: $event })" placeholder="https://api.example.com/endpoint (supports dynamic variables)" aria-label="API endpoint URL" />
                   </div>
                 </div>
 
@@ -334,7 +334,7 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
 
                     <label class="field">
                       <span class="field-label">Description</span>
-                      <textarea class="input tm-ta" rows="3" [ngModel]="d.description || ''" (ngModelChange)="patch({ description: $event })" placeholder="Enter function description. Type {{ to add dynamic variables." aria-label="Code tool description"></textarea>
+                      <textarea class="input tm-ta" rows="3" [ngModel]="d.description || ''" (ngModelChange)="patch({ description: $event })" placeholder="Describe when the agent should run this code tool." aria-label="Code tool description"></textarea>
                     </label>
 
                     <div class="field">
@@ -399,7 +399,7 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
                   <span class="field-label">Agent Level Webhook URL</span>
                   <small class="tm-sub">Webhook URL to receive call lifecycle events from Echo.</small>
                   <div class="tm-wh-url">
-                    <input class="input mono" [ngModel]="d.url || ''" (ngModelChange)="patch({ url: $event })" placeholder="Type {{ to add dynamic variables" aria-label="Webhook URL" />
+                    <input class="input mono" [ngModel]="d.url || ''" (ngModelChange)="patch({ url: $event })" placeholder="https://api.example.com/echo-webhook" aria-label="Webhook URL" />
                     <button type="button" class="btn" [disabled]="!d.url?.trim()" (click)="runWebhookTest()">Test</button>
                   </div>
                   @if (webhookTestOut(); as wt) {
@@ -799,8 +799,9 @@ export class ToolModalsComponent {
       if (om.variable?.trim()) mapped[om.variable.trim()] = 'ASN-2026-8841';
     }
     this.customTestOut.set({
-      status: `${d?.method || 'POST'} ${d?.url || 'https://api.example.com'} · 200 OK (142ms)`,
+      status: `Simulated dry run · ${d?.method || 'POST'} ${d?.url || 'https://api.example.com'} · 200 OK (local preview)`,
       body: JSON.stringify({
+        simulated: true,
         ok: true,
         data: { asn_number: 'ASN-2026-8841', dispatch_ready: true },
         extracted_variables: mapped,
@@ -824,9 +825,10 @@ export class ToolModalsComponent {
       if (sf.variable?.trim()) stored[sf.variable.trim()] = sf.path?.trim() ? `sample(${sf.path.trim()})` : '48h';
     }
     this.codeRunOut.set({
-      status: `Dry-run completed · 38ms (timeout ${d?.timeout_s ?? 30}s)`,
+      status: `Simulated local dry run (timeout ${d?.timeout_s ?? 30}s)`,
       logs,
       returned: JSON.stringify({
+        simulated: true,
         ok: true,
         result: { status: 'ready', dispatch_window: '48h' },
         stored_variables: stored,
@@ -836,7 +838,7 @@ export class ToolModalsComponent {
 
   runWebhookTest(): void {
     const d = this.draft();
-    this.webhookTestOut.set(`200 OK · Sent test payload (${(d?.events || []).join(', ') || 'ping'}) to ${d?.url}`);
+    this.webhookTestOut.set(`Simulated dry run · Preview payload (${(d?.events || []).join(', ') || 'ping'}) for ${d?.url}`);
   }
 
   eventLabel(key: string): string {

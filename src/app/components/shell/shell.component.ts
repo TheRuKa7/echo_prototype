@@ -102,7 +102,7 @@ const PAGE_NEED: [RegExp, string, string][] = [
         </div>
 
         <!-- Quick open and close, halfway down the edge. -->
-        <button type="button" class="sb-handle" (click)="toggle($event)" [attr.aria-label]="isOpen() ? 'Close side bar' : 'Keep side bar open'" [title]="isOpen() ? 'Close' : 'Keep open'">
+        <button type="button" class="sb-handle" (click)="toggle($event)" [attr.aria-label]="isOpen() ? 'Close sidebar' : 'Keep sidebar open'" [title]="isOpen() ? 'Close' : 'Keep open'">
           <app-icon [name]="isOpen() ? 'chevronLeft' : 'chevronRight'" [size]="14" [strokeWidth]="2"></app-icon>
         </button>
       </aside>
@@ -180,11 +180,13 @@ export class ShellComponent implements OnInit, OnDestroy {
     const v = this.visibleNav();
     const WS = ['/team', '/settings'];
     const work = v.filter((n) => !WS.includes(n.to));
-    const ws = v.filter((n) => WS.includes(n.to));
+    const ws = [
+      ...v.filter((n) => WS.includes(n.to)),
+      ...(this.isAgentAdmin() && previewCan('agents:view') ? [{ to: '/playground', icon: 'sliders', label: 'Agent playground' }] : []),
+    ];
     // Documentation is for everyone, at the end of the list.
     const help = [
       ...(previewCan('dashboard:view') ? [{ to: '/docs', icon: 'book', label: 'Documentation' }] : []),
-      ...(this.isAgentAdmin() && previewCan('agents:view') ? [{ to: '/playground', icon: 'sliders', label: 'Agent playground' }] : []),
     ];
     return [{ label: 'Work', items: work }, ...(ws.length ? [{ label: 'Workspace', items: ws }] : []), ...(help.length ? [{ label: 'Help', items: help }] : [])];
   });
@@ -290,7 +292,7 @@ export class ShellComponent implements OnInit, OnDestroy {
       : cur.startsWith('/campaigns') ? '/campaigns'
       : cur.startsWith('/calls') ? '/calls'
       : cur.startsWith('/suppliers') ? '/follow-ups'
-      : ['/overview', '/console', '/follow-ups', '/team', '/settings', '/docs', '/playground'].find((p) => cur.startsWith(p)) || '/overview';
+      : ['/overview', '/metrics', '/console', '/follow-ups', '/team', '/settings', '/docs', '/playground'].find((p) => cur.startsWith(p)) || '/overview';
     const commit = () => { this.auth.setCurrentOrg(orgId); window.location.reload(); };
     if (section === cur) { commit(); return; }
     this.router.navigateByUrl(section).then((ok) => {

@@ -55,7 +55,7 @@ type Model = { id: string; label: string; vendor: string; voices?: string[] };
           @for (pr of presets(); track pr.key) {
             <button type="button" role="radio" [attr.aria-checked]="v().preset === pr.key" [class.on]="v().preset === pr.key" (click)="usePreset(pr)">
               <b>{{ pr.label }}</b><small>{{ pr.sub }}</small>
-              @if (pr.metrics) { <span class="ep-pm"><app-icon name="timer" [size]="11"></app-icon> {{ first(pr.metrics.latency) }} Â· {{ first(pr.metrics.cost) }}</span> }
+              @if (pr.metrics) { <span class="ep-pm"><app-icon name="timer" [size]="11"></app-icon> {{ first(pr.metrics.latency) }} · {{ first(pr.metrics.cost) }}</span> }
             </button>
           }
         </div>
@@ -63,15 +63,15 @@ type Model = { id: string; label: string; vendor: string; voices?: string[] };
     }
     @if (showModels) {
       <section class="ep-sec">
-        <div class="ep-title">How the agent hears and speaks <app-hint text="Voice to voice: one model hears and answers directly; quickest and most natural. Sandwich: separate listen, think and speak models; more control over each step, languages and voices."></app-hint></div>
+        <div class="ep-title">How the agent hears and speaks <app-hint text="Speech-to-Speech: one model hears and answers directly; quickest and most natural. Cascade: separate listen, think and speak models; more control over each step, languages and voices."></app-hint></div>
         <div class="ep-arch" role="radiogroup" aria-label="Architecture">
           <button type="button" role="radio" [attr.aria-checked]="v().mode === 's2s'" [class.on]="v().mode === 's2s'" (click)="set({ mode: 's2s' })">
             <span class="ep-flow"><i><app-icon name="wave" [size]="13"></app-icon></i></span>
-            <b>Voice to voice</b><small>One model hears and speaks</small>
+            <b>Speech-to-Speech</b><small>One model hears and speaks</small>
           </button>
           <button type="button" role="radio" [attr.aria-checked]="v().mode === 'pipeline'" [class.on]="v().mode === 'pipeline'" (click)="set({ mode: 'pipeline' })">
             <span class="ep-flow"><i><app-icon name="ear" [size]="13"></app-icon></i><em></em><i><app-icon name="brain" [size]="13"></app-icon></i><em></em><i><app-icon name="speak" [size]="13"></app-icon></i></span>
-            <b>Sandwich</b><small>Listen, think, speak</small>
+            <b>Cascade</b><small>Listen, think, speak</small>
           </button>
         </div>
 
@@ -122,7 +122,7 @@ type Model = { id: string; label: string; vendor: string; voices?: string[] };
                   <option value="">Model default</option>
                   @for (x of voicesOf('tts', v().tts); track x) { <option [value]="x">{{ x }}</option> }
                 </select>
-                <label title="Speaking speed"><span class="row-sub">Speed {{ v().speed }}Ã—</span><input type="range" min="0.7" max="1.3" step="0.05" [ngModel]="v().speed" (ngModelChange)="set({ speed: +$event })" aria-label="Speed" /></label>
+                <label title="Speaking speed"><span class="row-sub">Speed {{ v().speed }}×</span><input type="range" min="0.7" max="1.3" step="0.05" [ngModel]="v().speed" (ngModelChange)="set({ speed: +$event })" aria-label="Speed" /></label>
               </span>
               <span class="ep-fb-k">Fallback</span>
               <select class="select ep-fb" [ngModel]="v().tts_fallback || ''" (ngModelChange)="set({ tts_fallback: $event, preset: 'custom' })" aria-label="Speak fallback"><option value="">None</option>@for (g of grouped('tts'); track g.vendor) { <optgroup [label]="g.vendor">@for (m of g.models; track m.id) { <option [value]="m.id">{{ m.label }}</option> }</optgroup> }</select>

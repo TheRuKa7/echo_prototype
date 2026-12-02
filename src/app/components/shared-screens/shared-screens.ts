@@ -430,7 +430,14 @@ export class PreviewBlockedComponent {
                   <td class="cl-hide-m">{{ when(c.started_at || c.created_at) }}</td>
                   <td class="cl-c-acts"><div class="s-actions">
                     <button need="campaigns:export" type="button" class="s-btn cl-act" (click)="$event.stopPropagation(); results(c)" title="Download results (.xlsx)" [attr.aria-label]="'Download results for ' + c.campaign + ' (.xlsx)'">.xlsx</button>
-                    @if (c.status === 'Running') { <button need="campaigns:edit" type="button" class="s-btn s-danger cl-act" (click)="$event.stopPropagation(); stop(c)">Stop</button> }
+                    @if (c.status === 'Running') {
+                      @if (confirmStopId() === c.campaign_id) {
+                        <button need="campaigns:edit" type="button" class="s-btn s-danger cl-act" (click)="$event.stopPropagation(); confirmStopNow(c)">Confirm</button>
+                        <button type="button" class="s-btn cl-act" (click)="$event.stopPropagation(); confirmStopId.set(null)">Cancel</button>
+                      } @else {
+                        <button need="campaigns:edit" type="button" class="s-btn s-danger cl-act" (click)="$event.stopPropagation(); confirmStopId.set(c.campaign_id)">Stop</button>
+                      }
+                    }
                   </div></td>
                 </tr>
               }
@@ -462,6 +469,7 @@ export class CampaignsListComponent {
   private readonly router = inject(Router);
   protected readonly showNew = signal(false);
   protected readonly showFilters = signal(false);
+  protected readonly confirmStopId = signal<string | null>(null);
   protected readonly PERIODS = CAMPAIGN_PERIODS;
   protected readonly STATES = [{ key: 'all', label: 'All' }, { key: 'running', label: 'Running' }, { key: 'finished', label: 'Finished' }];
   protected readonly pageSize = signal(25);
@@ -538,7 +546,7 @@ export class CampaignsListComponent {
     try { save(await this.source().template!(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_template.xlsx`); }
     catch { this.error.set('Could not download the template.'); }
   }
-  protected async stop(c: CampaignLine): Promise<void> { if (!confirm(`Stop the calls still waiting in ${c.campaign}?`)) return; await this.source().stop(c.campaign_id); this.load(); }
+  protected async confirmStopNow(c: CampaignLine): Promise<void> { this.confirmStopId.set(null); await this.source().stop(c.campaign_id); this.load(); }
 }
 
 // ── One campaign ──────────────────────────────────────────────────────────────
@@ -700,15 +708,15 @@ export class CampaignsListComponent {
           <div class="s-card s-pad" style="gap:10px">
             <div class="cp-line" style="justify-content:space-between">
               <div class="s-seg" role="group" aria-label="Output format mode">
-                <button type="button" [class.on]="outMode() === 'raw'" (click)="outMode.set('raw')">Agent fetched</button>
-                <button type="button" [class.on]="outMode() === 'converted'" (click)="outMode.set('converted'); outSheetIdx.set(0)">Converted output</button>
+                <button type="button" [class.on]="outMode() === 'raw'" (click)="outMode.set('raw')">Raw call answers</button>
+                <button type="button" [class.on]="outMode() === 'converted'" (click)="outMode.set('converted'); outSheetIdx.set(0)">Converted workbook</button>
               </div>
               <div class="cp-states">
                 @if (outData()?.converter?.label) {
                   <span class="s-chip">{{ outMode() === 'raw' ? 'Raw call answers' : outData()!.converter.label }}</span>
                 }
                 <button need="campaigns:export" type="button" class="s-btn" [disabled]="outBusy() || !outData()" (click)="downloadOutputView(camp)">
-                  Download (.xlsx)
+                  {{ outMode() === 'converted' && (outData()?.converted?.sheets?.length || 0) > 1 ? 'Download sheet (.xlsx)' : 'Download (.xlsx)' }}
                 </button>
               </div>
             </div>
@@ -718,18 +726,21 @@ export class CampaignsListComponent {
               @if (outMode() === 'converted' && od.converter?.summary) {
                 <p class="s-muted cp-sum">{{ od.converter.summary }}</p>
               } @else {
-                <p class="s-muted cp-sum">Exact structured answers submitted by the agent per call ({{ od.raw?.total || 0 }} call{{ (od.raw?.total || 0) === 1 ? '' : 's' }}).</p>
+                <p class="s-muted cp-sum">Exact structured answers captured by the agent per call ({{ od.raw?.total || 0 }} call{{ (od.raw?.total || 0) === 1 ? '' : 's' }}).</p>
               }
               @if (outMode() === 'converted' && (od.converted?.sheets?.length || 0) > 1) {
                 <div class="cp-states" role="tablist" aria-label="Converted sheets">
                   @for (sh of od.converted.sheets; track sh.name; let si = $index) {
-                    <button type="button" class="s-chip" [class.cp-on]="outSheetIdx() === si" (click)="outSheetIdx.set(si)">
+                    <button type="button" role="tab" [attr.aria-selected]="outSheetIdx() === si" class="s-chip" [class.cp-on]="outSheetIdx() === si" (click)="outSheetIdx.set(si)">
                       <b>{{ sh.rows?.length || 0 }}</b> {{ sh.name }}
                     </button>
                   }
                 </div>
               }
               @if (activeOutSheet(); as sheet) {
+                @if (sheet.rows.length > 100) {
+                  <p class="s-muted" style="margin:0; font-size:12px">Showing first 100 of {{ sheet.rows.length }} rows · Download (.xlsx) for the complete dataset.</p>
+                }
                 <div class="s-scroll" style="max-height:420px">
                   <table class="cp-t">
                     <thead>
@@ -879,12 +890,17 @@ export class CampaignPageComponent {
     try { this.c.set(await this.source().get(id)); } catch { this.error.set('Could not load this campaign.'); }
     try { this.rowData.set((await this.source().rows?.(id)) ?? null); } catch { this.rowData.set(null); }
     this.outData.set(null);
-    void this.loadOutputPreview(id);
   }
   protected async loadOutputPreview(id: string): Promise<void> {
     if (!this.source().outputPreview) return;
     this.outBusy.set(true);
-    try { this.outData.set(await this.source().outputPreview!(id)); } catch { this.outData.set(null); }
+    try {
+      const od = await this.source().outputPreview!(id);
+      this.outData.set(od);
+      const hasConv = !!(od?.converter?.mode && od.converter.mode !== 'none' && (od.converted?.sheets?.length || od.converted?.rows?.length));
+      this.outMode.set(hasConv ? 'converted' : 'raw');
+      this.outSheetIdx.set(0);
+    } catch { this.outData.set(null); }
     finally { this.outBusy.set(false); }
   }
   protected openOutputTab(id: string): void {
@@ -895,7 +911,8 @@ export class CampaignPageComponent {
     const base = camp.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_');
     const mode = this.outMode();
     const sheet = mode === 'converted' ? this.activeOutSheet()?.name : undefined;
-    save(await this.source().results(camp.campaign_id, mode, sheet), `${base}_${mode}_results.xlsx`);
+    const sheetSlug = sheet ? '_' + sheet.replace(/[^A-Za-z0-9_-]+/g, '_') : '';
+    save(await this.source().results(camp.campaign_id, mode, sheet), `${base}_${mode}${sheetSlug}_results.xlsx`);
   }
   protected color(s: string): string { return STATUS_COLOR[s] || '#a8a29e'; }
   protected back(): void { this.router.navigate([this.source().listPath]); }

@@ -255,7 +255,7 @@ const COLORS = {
             </div>
             <div class="cr-kpi">
               <div class="cr-kpi-top">
-                <span><i [class]="'cr-dot ' + costTone(tm.wall.cost_per_goal_inr, 18, 28)"></i> Cost / goal</span>
+                <span><i [class]="'cr-dot ' + costTone(tm.wall.cost_per_goal_inr, 15, 25)"></i> Cost / goal</span>
                 <app-hint text="Total spend divided by successful outcomes (Positive + Partial + Callback). Improve answer and goal rates before tuning spend. Target: <= ₹15/goal."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ tm.wall.cost_per_goal_inr != null ? ('₹' + tm.wall.cost_per_goal_inr) : '—' }}</div>
@@ -978,7 +978,7 @@ export class CallingReportComponent {
       agents: this.agents().join(',') || null, tests: this.includeTests() ? '1' : null, unit: this.unit() || null, box: b?.key ?? null, page: this.drillPage() || null, rows: this.pageSize() === 10 ? null : this.pageSize(), q: this.search().trim() || null, f: this.logFilters().cols && Object.keys(this.logFilters().cols).length ? JSON.stringify(this.logFilters().cols) : null } });
   }
 
-  async load(): Promise<void> {
+  async load(retry = true): Promise<void> {
     const my = ++this.seq; const sc = this.scope();
     this.loading.set(true); this.error.set('');
     try {
@@ -990,6 +990,10 @@ export class CallingReportComponent {
       await this.fetchBox();
       if (this.mode() === 'dashboard') this.source().tasks?.(sc).then((t) => { if (my === this.seq) this.tasks.set(t); }).catch(() => {});
     } catch {
+      if (my === this.seq && retry) {
+        await new Promise((r) => setTimeout(r, 350));
+        if (my === this.seq) return this.load(false);
+      }
       if (my === this.seq) this.error.set('Could not load the calling report.');
     } finally { if (my === this.seq) this.loading.set(false); }
   }
@@ -1229,7 +1233,7 @@ export class CallingReportComponent {
     let y = M + 30; text('Calling report', M, y, 30, ink, 700); text(`Generated ${this.when(rep.generated_at)}`, W - M, y - 8, 12.5, mute, 400, 'right');
     y += 26; text(`${rep.workspace} · ${this.agentLabel()} · ${this.periodLabel()}`, M, y, 14.5, mute); text(`Times in ${this.tzLabel()}`, W - M, y - 10, 12.5, mute, 400, 'right');
     y += 18; g.fillStyle = line; g.fillRect(M, y, W - 2 * M, 1); y += 22;
-    const h = rep.headline; const cards: [string, number, string, boolean][] = [['Uploaded', h.uploaded, `${h.campaigns} campaigns`, false], ['Planned', h.planned, `${this.pct(h.planned_share)} of uploaded`, false],
+    const h = rep.headline; const cards: [string, number, string, boolean][] = [['Uploaded', h.uploaded, `${h.campaigns} campaign${h.campaigns === 1 ? '' : 's'}`, false], ['Planned', h.planned, `${this.pct(h.planned_share)} of uploaded`, false],
       ['Picked up', h.picked_up, `${this.pct(h.picked_up_share)} of ${h.not_finished ? this.num(h.finished) + ' finished' : 'planned'}`, false], ['Answered', h.answered, `${this.pct(h.answered_share)} of picked up`, false], ['Success', h.success, `Success rate ${this.pct(h.success_rate)}`, true]];
     const cw = (W - 2 * M - 4 * 12) / 5;
     cards.forEach(([l, v, s, good], i) => { const x = M + i * (cw + 12); rect(x, y, cw, 100, good ? greenBg : '#fff', good ? greenLine : line); text(l, x + 16, y + 26, 13, mute); text(this.num(v), x + 16, y + 64, 34, good ? green : ink, 700); text(s, x + 16, y + 86, 12.5, good ? green : mute, good ? 600 : 400); });

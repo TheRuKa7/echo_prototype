@@ -130,14 +130,15 @@ const SUB_TYPES = ['string', 'number', 'date', 'boolean', 'enum'];
                 <input class="input" [ngModel]="d.sample || ''" (ngModelChange)="patch({ sample: $event })" placeholder="Example value shown in previews" aria-label="Sample value" />
               </label>
 
-              <label class="field">
+              <div class="field">
                 <span class="field-label">Data source</span>
-                <select class="select" [ngModel]="d.source || 'sheet'" (ngModelChange)="patch({ source: $event })" aria-label="Input data source">
-                  <option value="sheet">Uploaded sheet column</option>
-                  <option value="lookup">Lookup key (sent to enrichment webhook)</option>
-                  <option value="enriched">Enriched via webhook</option>
-                </select>
-              </label>
+                <div class="input" style="display:flex; align-items:center; gap:8px; background:var(--ds-surface-sunken); color:var(--ink-2)">
+                  <span class="tag" [class.ok]="d.source === 'enriched'" [class.info]="d.source === 'lookup'" [class.muted]="!d.source || d.source === 'sheet'">
+                    {{ d.source === 'enriched' ? 'Enriched (auto-fetched)' : d.source === 'lookup' ? 'Lookup ID' : 'Sheet column' }}
+                  </span>
+                  <small style="color:var(--muted)">Managed via Tools → Input Enrichment</small>
+                </div>
+              </div>
 
               <div class="fe-toggles">
                 <label class="fe-toggle-row">

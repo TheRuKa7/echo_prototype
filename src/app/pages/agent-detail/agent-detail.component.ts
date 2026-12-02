@@ -152,6 +152,8 @@ interface SheetConverterConfig {
   mode: 'none' | 'builder' | 'script' | 'builtin' | 'webhook';
   preset: string;
   webhook_url: string;
+  webhook_method?: 'POST' | 'GET';
+  webhook_auth?: string;
   script_format: 'python' | 'yaml' | 'json';
   script_code: string;
   script_filename: string;
@@ -182,14 +184,14 @@ const blankPlan = (): InputPlan => ({ mode: 'row', group_by: '', call_columns: [
 const blankWhatsapp = (): WhatsappConfig => ({
   enabled: true,
   provider: 'kaleyra',
-  sid: 'HXIN1748290184IN',
-  sender_number: '+91 80 4718 2290',
+  sid: '',
+  sender_number: '',
   phone_field: 'phone_number',
   delay_seconds: 0,
   triggers: [
-    { id: 'wa_completed', when: 'completed', label: 'Call completed', enabled: true, template_name: 'pi_dispatch_confirmation_v2', body: 'Namaste {{supplier_name}}, thank you for speaking with PI Industries. Call outcome: {{call_result}}. {{detailed_remarks}}' },
-    { id: 'wa_callback', when: 'callback_requested', label: 'Callback requested', enabled: true, template_name: 'pi_callback_slot_v1', body: 'Namaste {{supplier_name}}, as requested on our call, please reply here with your convenient callback time or ready dispatch dates.' },
-    { id: 'wa_missed', when: 'not_reached', label: 'No answer / unreachable', enabled: false, template_name: 'pi_missed_call_followup_v1', body: 'Namaste {{supplier_name}}, we tried calling you regarding pending packaging PO dispatch schedule. Please reply with your dispatch plan.' },
+    { id: 'wa_completed', when: 'completed', label: 'Call completed', enabled: true, template_name: 'post_call_confirmation_v1', body: 'Namaste {{supplier_name}}, thank you for speaking with our team. Call outcome: {{call_result}}. {{detailed_remarks}}' },
+    { id: 'wa_callback', when: 'callback_requested', label: 'Callback requested', enabled: true, template_name: 'post_call_callback_v1', body: 'Namaste {{supplier_name}}, as requested on our call, please reply here with your convenient callback time or updated schedule.' },
+    { id: 'wa_missed', when: 'not_reached', label: 'No answer / unreachable', enabled: false, template_name: 'missed_call_followup_v1', body: 'Namaste {{supplier_name}}, we tried calling you regarding your pending orders. Please reply with your update.' },
   ],
 });
 const blankEnrichment = (): DataEnrichmentConfig => ({
@@ -329,6 +331,8 @@ const blankConverterSide = (side: 'input' | 'output'): SheetConverterConfig => (
   mode: 'none',
   preset: '',
   webhook_url: '',
+  webhook_method: 'POST',
+  webhook_auth: '',
   script_format: 'python',
   script_code: '',
   script_filename: '',
@@ -443,28 +447,28 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   ];
   readonly INPUT_TYPES = [
     { key: 'string', label: 'Text', glyph: 'T' },
-    { key: 'number', label: 'Number', glyph: '9' },
-    { key: 'phone', label: 'Phone', glyph: '#' },
+    { key: 'number', label: 'Number', glyph: '#' },
+    { key: 'phone', label: 'Phone', glyph: '☎' },
     { key: 'email', label: 'Email', glyph: '@' },
-    { key: 'boolean', label: 'Boolean', glyph: '?' },
+    { key: 'boolean', label: 'Yes/No', glyph: '◐' },
     { key: 'date', label: 'Date', glyph: 'D' },
   ];
   readonly OUTPUT_TYPES = [
     { key: 'string', label: 'Text', glyph: 'T' },
-    { key: 'enum', label: 'Selector', glyph: '▾' },
-    { key: 'boolean', label: 'Boolean', glyph: '?' },
-    { key: 'number', label: 'Number', glyph: '9' },
+    { key: 'enum', label: 'Selector', glyph: '⋮≡' },
+    { key: 'boolean', label: 'Yes/No', glyph: '◐' },
+    { key: 'number', label: 'Number', glyph: '#' },
     { key: 'date', label: 'Date', glyph: 'D' },
     { key: 'list', label: 'List', glyph: '≡' },
   ];
   readonly GRAPH_NODES: { key: AgentNode; label: string; sub: string }[] = [
     { key: 'dial', label: 'Dial', sub: 'Calling flow and retries' },
-    { key: 'inputs', label: 'Input variables', sub: 'Sheet columns for the call' },
+    { key: 'inputs', label: 'Pre-call inputs', sub: 'Sheet columns for the call' },
     { key: 'knowledge', label: 'Knowledge', sub: 'Reference files for the agent' },
-    { key: 'tools', label: 'Tool calls', sub: 'Functions, lookups and webhooks' },
+    { key: 'tools', label: 'Tools', sub: 'Input enrichment, functions and webhooks' },
     { key: 'prompt', label: 'Agent', sub: 'Prompt and behaviour' },
     { key: 'outputs', label: 'Post-call extraction', sub: 'Answers saved after the call' },
-    { key: 'results', label: 'Results', sub: 'Where answers go' },
+    { key: 'results', label: 'Post-call actions', sub: 'Where answers go' },
   ];
   sections = signal<any[]>([]);
   doc = signal('');
@@ -636,7 +640,6 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     (this.rules().tool_functions?.length || 0) +
     (this.rules().code_tools?.length || 0) +
     (this.rules().mcps?.length || 0) +
-    (this.rules().lookups?.length || 0) +
     this.activeEnrichments().length,
   );
   webhookEventsCount = computed(() => (this.rules().webhook?.events || []).length);
@@ -657,7 +660,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   extractionModelLabel = computed(() => {
     const e = this.engine();
     const id = e.mode === 's2s' ? e.s2s : e.llm;
-    return id ? id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 18) : 'GPT-6 Luna';
+    return id ? id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 22) : 'Default LLM';
   });
   postPane = signal<'whatsapp' | 'sync'>('whatsapp');
   activeWaTrigger = signal<number>(0);
@@ -759,9 +762,12 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.addMenu.set(null);
     this.error.set('');
     this.sheetInferMsg.set('');
+    this.inputSearch.set('');
     this.convTestResult.set(null);
     this.enrichTestResult.set(null);
     this.enrichEditor.set(null);
+    this.confirmDeleteEnrich.set(null);
+    this.pendingScriptFormat.set(null);
     this.waTestResult.set(null);
   }
   openFieldModal(kind: FieldKind, index: number): void {
@@ -801,12 +807,14 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
   openNewToolModal(mode: 'builtin' | 'custom' | 'code' | 'mcp'): void {
     this.toolAddMenu.set(false);
+    this.toolsTab.set(mode === 'mcp' ? 'mcp' : 'functions');
     const val = mode === 'builtin' ? blankEndCallFn() : mode === 'custom' ? blankCustomFn() : mode === 'code' ? blankCodeTool() : blankMcp();
     this.toolModal.set({ mode, index: -1, value: val, isNew: true });
   }
   openWebhookModal(): void {
     this.selectNode('tools');
     this.toolAddMenu.set(false);
+    this.toolsTab.set('webhook');
     this.toolModal.set({ mode: 'webhook', index: 0, value: this.rules().webhook || blankWebhook(), isNew: false });
   }
   saveToolModal(updated: any): void {
@@ -889,6 +897,10 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   // ── Sheet auto-detection, pre-call webhook enrichment & I/O converters ─────
   inputsTab = signal<'fields' | 'converter'>('fields');
   outputsTab = signal<'fields' | 'converter'>('fields');
+  toolsTab = signal<'enrichment' | 'functions' | 'webhook' | 'mcp'>('enrichment');
+  inputSearch = signal('');
+  confirmDeleteEnrich = signal<any>(null);
+  pendingScriptFormat = signal<{ side: 'input' | 'output'; fmt: 'python' | 'yaml' | 'json' } | null>(null);
   sheetInferBusy = signal(false);
   sheetInferMsg = signal('');
   enrichTestBusy = signal(false);
@@ -921,6 +933,26 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     { key: 'pi_call_results_to_7sheet', label: 'PI Industries: Call Results -> 7-Sheet 60-Col Report' },
     { key: 'saaniya_call_results_to_omt_aq_bb', label: 'Saaniya OMT Acceptance: 42 OMT Cols + 9 Outcome Columns' },
   ];
+  isPiOrg = computed(() => this.auth.currentOrgId() === 'org_pi' || /^pi_/i.test(this.key));
+  isMoglixOrg = computed(() => !this.auth.currentOrgId() || this.auth.currentOrgId() === 'org_moglix' || /saaniya|saniya/i.test(this.key));
+  availableInputPresets = computed(() => {
+    const cur = this.converters().input?.preset || '';
+    return this.INPUT_CONVERTER_PRESETS.filter((p) =>
+      p.key === cur || (p.key.startsWith('pi_') ? this.isPiOrg() : p.key.startsWith('saaniya_') ? this.isMoglixOrg() : true),
+    );
+  });
+  availableOutputPresets = computed(() => {
+    const cur = this.converters().output?.preset || '';
+    return this.OUTPUT_CONVERTER_PRESETS.filter((p) =>
+      p.key === cur || (p.key.startsWith('pi_') ? this.isPiOrg() : p.key.startsWith('saaniya_') ? this.isMoglixOrg() : true),
+    );
+  });
+  availableStarters = computed(() => {
+    const out: Array<{ key: 'pi' | 'saaniya'; inputLabel: string; outputLabel: string; shortLabel: string }> = [];
+    if (this.isPiOrg()) out.push({ key: 'pi', inputLabel: 'Starter: Open PO Lines', outputLabel: 'Starter: 7-Sheet Report', shortLabel: 'Open Lines' });
+    if (this.isMoglixOrg()) out.push({ key: 'saaniya', inputLabel: 'Starter: OMT Acceptance', outputLabel: 'Starter: OMT + 9 Outcomes', shortLabel: 'OMT Acceptance' });
+    return out;
+  });
 
   setInputsTab(t: 'fields' | 'converter'): void {
     this.inputsTab.set(t);
@@ -1130,8 +1162,49 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     if (!this.activeEnrichments().length) return all;
     const lookupIndices = new Set(this.enrichingInputs().map((r) => r.index));
     const enrichedKeys = new Set(this.disabledEnrichedFields().map((f) => f.key));
-    return all.filter((r) => !lookupIndices.has(r.index) && !(r.field.source === 'enriched' && enrichedKeys.has(r.field.key)));
+    return all.filter((r) => !lookupIndices.has(r.index) && !enrichedKeys.has(String(r.field.key || '').trim()));
   });
+  filteredSheetInputs = computed(() => {
+    const q = this.inputSearch().trim().toLowerCase();
+    const list = this.sheetInputs();
+    if (!q) return list;
+    return list.filter((r) =>
+      String(r.field.key || '').toLowerCase().includes(q) || String(r.field.sample || '').toLowerCase().includes(q),
+    );
+  });
+  moveSheetInput(origIndex: number, dir: -1 | 1): void {
+    const list = this.sheetInputs();
+    const pos = list.findIndex((r) => r.index === origIndex);
+    const target = list[pos + dir];
+    if (pos < 0 || !target) return;
+    this.inputs.update((v) => {
+      const next = [...v];
+      [next[origIndex], next[target.index]] = [next[target.index], next[origIndex]];
+      return next;
+    });
+  }
+  addLookupKeyToInputs(rawKey?: string): void {
+    const key = String(rawKey || this.activeEnrichments()[0]?.lookup_key || '').trim();
+    if (!key) return;
+    const cur = [...this.inputs()];
+    const existing = cur.findIndex((v) => v.key === key);
+    if (existing >= 0) {
+      cur[existing] = { ...cur[existing], source: 'lookup' };
+    } else {
+      cur.unshift({
+        key,
+        sample: this.activeEnrichments()[0]?.sample_lookup_value || '',
+        type: 'string',
+        transform: '',
+        share_on_call: false,
+        allow_empty: false,
+        source: 'lookup',
+      });
+    }
+    this.inputs.set(cur);
+    if (!this.settings().primary_id_key) this.patchSettings({ primary_id_key: key });
+    this.say(`Added lookup key "${key}" to Pre-call inputs`);
+  }
   enrichedInputsCount = computed(() => this.disabledEnrichedFields().length);
   isEnrichmentSelected(id: string): boolean {
     return this.selectedEnrichmentIds().includes(id);
@@ -1168,6 +1241,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
   openCreateEnrichment(): void {
     this.toolAddMenu.set(false);
+    this.toolsTab.set('enrichment');
     this.enrichEditor.set({
       isNew: true,
       id: '',
@@ -1184,7 +1258,37 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       sample_lookup_value: '20105',
     });
   }
+  fillEnrichEditorPreset(kind: 'supplier' | 'plant'): void {
+    const patch = kind === 'plant'
+      ? {
+          name: 'Plant KAM + 4 SPOCs Fan-out (1:N)',
+          description: 'Resolve common KAM & plant metadata plus 4 SPOC calls per uploaded plant_id.',
+          mode: 'fanout' as const,
+          lookup_key: 'plant_id',
+          webhook_url: 'https://erp.example.com/api/echo/enrich-plant',
+          method: 'POST' as const,
+          common_fields: 'kam_name, plant_name',
+          fanout_field: 'spocs',
+          fanout_fields: 'spoc_name, spoc_phone, spoc_email',
+          sample_lookup_value: 'PLT-GUJ-04',
+        }
+      : {
+          name: 'Supplier Contact Lookup (1:1)',
+          description: 'Look up contact phone, contact name, and email from supplier_id.',
+          mode: 'single' as const,
+          lookup_key: 'supplier_id',
+          webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
+          method: 'POST' as const,
+          common_fields: 'contact_phone, contact_name, email',
+          fanout_field: 'spocs',
+          fanout_fields: '',
+          sample_lookup_value: '20105',
+        };
+    this.patchEnrichEditor(patch);
+    this.say(kind === 'plant' ? 'Loaded Plant ID -> KAM + 4 SPOCs preset' : 'Loaded Supplier ID -> Phone, Name, Email preset');
+  }
   openEditEnrichment(item: any): void {
+    this.toolsTab.set('enrichment');
     this.enrichEditor.set({
       isNew: false,
       id: item.id,
@@ -1266,6 +1370,15 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     } finally {
       this.enrichSaveBusy.set(false);
     }
+  }
+  askDeleteEnrichment(item: any): void {
+    if (!item?.id || item.builtin) return;
+    this.confirmDeleteEnrich.set(item);
+  }
+  async confirmDeleteEnrichNow(): Promise<void> {
+    const item = this.confirmDeleteEnrich();
+    this.confirmDeleteEnrich.set(null);
+    if (item) await this.deleteEnrichmentItem(item);
   }
   async deleteEnrichmentItem(item: any): Promise<void> {
     if (!item?.id || item.builtin) return;
@@ -1393,12 +1506,13 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.say(added || tagged ? `Synced ${added} new + ${tagged} tagged input field(s)` : 'All enriched fields are already synced in Inputs');
   }
   patchConverter(side: 'input' | 'output', c: Partial<SheetConverterConfig>): void {
+    if ('mode' in c || 'preset' in c) this.convTestResult.set(null);
     this.rules.update((r) => {
       const prev = r.converters || blankConverters();
       const base = { ...blankConverterSide(side), ...(prev[side] || {}) };
       const merged: SheetConverterConfig = { ...base, ...c };
       if (merged.mode === 'builtin') {
-        const list = side === 'input' ? this.INPUT_CONVERTER_PRESETS : this.OUTPUT_CONVERTER_PRESETS;
+        const list = side === 'input' ? this.availableInputPresets() : this.availableOutputPresets();
         if (!list.some((p) => p.key === merged.preset)) {
           merged.preset = list[0]?.key || '';
         }
@@ -1410,6 +1524,23 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     });
   }
   setScriptFormat(side: 'input' | 'output', fmt: 'python' | 'yaml' | 'json'): void {
+    const cur = this.converters()[side] || blankConverterSide(side);
+    const curFmt = cur.script_format || 'python';
+    if (curFmt === fmt) return;
+    const expectedPrev = this.buildScriptFromConfig(side, curFmt, cur.builder || blankConverterBuilder(side)).trim();
+    const curCode = String(cur.script_code || '').trim();
+    if (curCode && curCode !== expectedPrev) {
+      this.pendingScriptFormat.set({ side, fmt });
+      return;
+    }
+    this.applyScriptFormat(side, fmt);
+  }
+  confirmSetScriptFormat(): void {
+    const pending = this.pendingScriptFormat();
+    this.pendingScriptFormat.set(null);
+    if (pending) this.applyScriptFormat(pending.side, pending.fmt);
+  }
+  private applyScriptFormat(side: 'input' | 'output', fmt: 'python' | 'yaml' | 'json'): void {
     const cur = this.converters()[side] || blankConverterSide(side);
     const ext = fmt === 'python' ? 'py' : fmt;
     const baseName = (cur.script_filename || `${this.key || 'agent'}_${side}_converter.${ext}`).replace(/\.(py|ya?ml|json|txt)$/i, '');
@@ -1657,7 +1788,11 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
   previewCols(rows: any[]): string[] {
     if (!Array.isArray(rows) || !rows.length) return [];
-    return Object.keys(rows[0] || {});
+    const seen = new Set<string>();
+    for (const r of rows) {
+      for (const k of Object.keys(r || {})) seen.add(k);
+    }
+    return [...seen];
   }
   private nodeStorageKey(): string { return `echo.agentNode.${this.key || '_'}`; }
   private persistNode(key: string): void {
@@ -1723,7 +1858,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     if (e.key === 'Escape') {
       if (this.toolAddMenu()) { this.toolAddMenu.set(false); return; }
       if (this.addMenu()) { this.addMenu.set(null); return; }
-      if (this.toolModal() || this.editingField() || this.safetyModal() || this.goalsOpen()) return; // handled by child modals
+      if (this.toolModal() || this.editingField() || this.safetyModal() || this.goalsOpen() || this.confirmDeleteEnrich() || this.pendingScriptFormat()) return; // handled by child modals
       if (this.kbLimitsOpen()) { this.kbLimitsOpen.set(false); return; }
       if (this.kbAddMode()) { this.closeKbForm(); return; }
       if (this.voiceOpen() || this.simOpen()) {
@@ -2295,7 +2430,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     const name = (kind: string, id?: string) => this.modelLabel(kind, id).split(' · ')[0].replace(/\s*\(.*?\)/g, '');
     return e.mode === 's2s' ? name('s2s', e.s2s) : [name('stt', e.stt), name('llm', e.llm), name('tts', e.tts)].join(' · ');
   });
-  modeLabel = computed(() => this.engine().mode === 's2s' ? 'Speech to speech' : 'Cascade');
+  modeLabel = computed(() => this.engine().mode === 's2s' ? 'Speech-to-Speech' : 'Cascade');
   /** Gemini Live / Vertex S2S catalogue only. */
   stsModels = computed(() => this.models('s2s').filter((m) => STS_MODEL_RE.test(m.id) || STS_MODEL_RE.test(m.label) || /google/i.test(m.vendor)));
   pickPreset(key: string): void {
@@ -2354,7 +2489,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   advOpen = signal(false);
   presetLabel = computed(() => {
     const e = this.engine();
-    if (e.mode === 's2s') return 'Speech to speech';
+    if (e.mode === 's2s') return 'Speech-to-Speech';
     return this.presets().find((p: any) => p.key === e.preset)?.label || (e.preset === 'custom' ? 'Custom cascade' : 'Cascade');
   });
   menuOpen = signal(false);

@@ -151,12 +151,12 @@
         @if (turns().length > 0) {
           @let c = lastTurnCascade();
           <div class="cc-turn-cascade">
-            <span>Turn cascade (last): <b>TTFA {{ c.ttfa }} ms</b> · resp {{ c.response }} ms</span>
+            <span>Est. turn latency (catalog): <b>TTFA {{ c.ttfa }} ms</b> · resp {{ c.response }} ms</span>
             <span>
-              vad {{ c.vad }} · ho {{ c.handoff }}
-              @if (c.mode === 'pipeline') { · stt {{ c.stt }} · llm {{ c.llm }} · tts1 {{ c.tts }} }
-              @else { · s2s {{ c.llm }} }
-              · wire {{ c.wire }} ms · ~${{ c.estCost.toFixed(3) }}/m
+              VAD {{ c.vad }} · Handoff {{ c.handoff }}
+              @if (c.mode === 'pipeline') { · STT {{ c.stt }} · LLM {{ c.llm }} · TTS {{ c.tts }} }
+              @else { · S2S {{ c.llm }} }
+              · Wire {{ c.wire }} ms · ~${{ c.estCost.toFixed(3) }}/m
             </span>
           </div>
         }
@@ -229,7 +229,7 @@
               <div class="vm-mode-wrap">
                 <button type="button" role="radio" [attr.aria-checked]="engine().mode === 's2s'" [class.on]="engine().mode === 's2s'" (click)="setMode2('s2s')">
                   <span class="vm-arch-ico" aria-hidden="true"><app-icon name="wave" [size]="18"></app-icon></span>
-                  <span class="vm-arch-copy"><b>Live (STS)</b><small>Direct audio</small></span>
+                  <span class="vm-arch-copy"><b>Speech-to-Speech</b><small>Direct audio</small></span>
                 </button>
                 <span class="vm-tip-abs"><app-hint text="Single speech-to-speech model listens and speaks directly"></app-hint></span>
               </div>

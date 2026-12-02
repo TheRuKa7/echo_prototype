@@ -542,9 +542,19 @@ function evalOutputFilter(row, expr) {
   return true;
 }
 
+function formatRawOutcomeArray(arr) {
+  if (!Array.isArray(arr) || !arr.length) return '';
+  const summary = arr.slice(0, 4).map((r, i) => {
+    const id = r?.spo_id || r?.po_number || r?.po || `#${i + 1}`;
+    const st = r?.outcome_status || r?.dispatch_status || r?.status || 'captured';
+    return `${id}: ${st}`;
+  }).join('; ');
+  return arr.length > 4 ? `${summary} (+${arr.length - 4} more)` : summary;
+}
+
 function buildRawCallOutputs(agent, campaign, rawCallRows = []) {
   const outVars = agent?.output_variables || [];
-  const baseCols = ['primary_id', 'contact', 'phone', 'status', ...outVars.map((v) => v.key)];
+  const baseCols = [...new Set(['primary_id', 'contact', 'phone', 'status', ...outVars.map((v) => v.key)])];
   const contacts = Array.isArray(campaign?.contacts) ? campaign.contacts : [];
   const rows = contacts.map((x) => {
     const outs = x.outputs || {};
@@ -555,9 +565,17 @@ function buildRawCallOutputs(agent, campaign, rawCallRows = []) {
       status: x.status || 'pending',
     };
     for (const v of outVars) {
+      if (v.key === 'status' && rec.status) continue;
       const val = outs[v.key];
       if (Array.isArray(val)) {
-        rec[v.key] = val.length ? `${val.length} row(s): ${JSON.stringify(val)}` : '';
+        rec[v.key] = formatRawOutcomeArray(val);
+      } else if (typeof val === 'string' && /_json$/i.test(v.key) && /^\s*[\[{]/.test(val)) {
+        try {
+          const parsed = JSON.parse(val);
+          rec[v.key] = Array.isArray(parsed) ? `${parsed.length} item(s): ${formatRawOutcomeArray(parsed)}` : val;
+        } catch {
+          rec[v.key] = val;
+        }
       } else if (val && typeof val === 'object') {
         rec[v.key] = JSON.stringify(val);
       } else {
