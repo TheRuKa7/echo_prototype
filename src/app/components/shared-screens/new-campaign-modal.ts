@@ -6,8 +6,22 @@ import { ChangeDetectionStrategy, Component, computed, effect, input, output, si
  */
 export interface WizardAgent { key: string; label: string; description?: string; inputs: string[] }
 export interface WizardBadRow { row: number; reason: string }
+export interface WizardConversionPreview {
+  applied?: boolean;
+  mode?: string;
+  preset?: string;
+  label?: string;
+  summary?: string;
+  source_shape?: string;
+  target_shape?: string;
+  stats?: { source_rows?: number; skipped?: number; active_rows?: number; calls_generated?: number };
+  enrichment?: { enabled?: boolean; count?: number; lookup_key?: string; mode?: string; enriched_fields?: string[] };
+  agent_input_columns?: { key: string; type: string; source: 'lookup' | 'enriched' | 'enriched_fanout' | 'sheet'; enrich_name?: string | null }[];
+  agent_inputs_preview?: Record<string, any>[];
+}
 export interface WizardCheck {
   file: string; rows: number; will_dial: number; bad: WizardBadRow[]; tests: number; missing: string[];
+  skipped?: number; skipped_rows?: any[]; conversion?: WizardConversionPreview | null;
   matched?: string[]; calls?: number; columns?: { key: string; label: string }[]; sheet_rows?: { row: number; is_dummy?: boolean; cells: Record<string, string> }[]; countries?: { code: string; name: string; rows: number }[];
 }
 export interface WizardCountry { code: string; name: string; tz_label: string; law?: string }
@@ -165,6 +179,11 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
     @keyframes nmGrow { from { transform: scaleX(0); } }
     .nm-hero-s { margin: 0; font-size: 12px; color: var(--m-muted); font-variant-numeric: tabular-nums; }
     .nm-hero-s .no { color: var(--m-bad); font-weight: 600; }
+    .nm-cv { border: 1px solid var(--m-line); border-radius: 10px; padding: 10px 12px; background: var(--m-soft); display: grid; gap: 8px; animation: nmRise .2s ease-out both; }
+    .nm-cv-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+    .nm-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--m-line); background: var(--m-bg); color: var(--m-text); }
+    .nm-pill.enr { border-color: color-mix(in srgb, var(--m-good) 40%, var(--m-line)); color: var(--m-good); background: color-mix(in srgb, var(--m-good) 10%, var(--m-bg)); }
+    .nm-pill.lkp { border-color: color-mix(in srgb, var(--m-accent) 40%, var(--m-line)); color: var(--m-accent); background: color-mix(in srgb, var(--m-accent) 10%, var(--m-bg)); }
     .nm-table, .nm-note { animation: nmRise .2s ease-out both; }
     .nm-slot { transition: transform .12s ease-out, border-color .12s, background-color .12s; }
     .nm-slot:hover:not(:disabled):not(.on) { transform: translateY(-1px); }
@@ -233,6 +252,15 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
                 @else { <span class="nm-drop-s">Click or drop another file to replace it</span> }
               </div>
             </div>
+            @if (checking()) {
+              <div class="nm-hero" aria-live="polite" role="status">
+                <div class="nm-hero-n" style="align-items:center">
+                  <span>Converting sheet &amp; enriching lookups…</span>
+                  <i class="nm-ind" aria-hidden="true"></i>
+                </div>
+                <p class="nm-hero-s">1. Reading rows → 2. Running input converter &amp; webhook enrichment → 3. Building agent call inputs</p>
+              </div>
+            }
             @if (kept(); as p) {
               @if (!check()) { <p class="nm-note">Nothing was created. The {{ p.lines.length }} problem{{ p.lines.length === 1 ? '' : 's' }} found in {{ p.file }} are saved: <button type="button" class="nm-btn sm" (click)="downloadKept()">Download problem list</button></p> }
             }
@@ -241,8 +269,50 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
               <div class="nm-hero" aria-live="polite">
                 <div class="nm-hero-n"><b>{{ k.will_dial }}</b><span>row{{ k.will_dial === 1 ? '' : 's' }} correct</span></div>
                 <div class="nm-split" [class.has-bad]="k.bad.length" aria-hidden="true"><i [style.transform]="'scaleX(' + (k.rows ? k.will_dial / k.rows : 0) + ')'"></i></div>
-                <p class="nm-hero-s">{{ k.rows }} row{{ k.rows === 1 ? '' : 's' }} read · {{ k.will_dial }} correct · <b [class.no]="k.bad.length">{{ k.bad.length }} with problems</b>@if (k.calls && k.calls !== k.will_dial) { · {{ k.calls }} call{{ k.calls === 1 ? '' : 's' }} (rows for one contact share a call) }@if (k.tests) { · {{ k.tests }} test number{{ k.tests === 1 ? '' : 's' }} left out }</p>
-              </div>              @if (k.bad.length) {
+                <p class="nm-hero-s">{{ k.rows }} row{{ k.rows === 1 ? '' : 's' }} read · {{ k.will_dial }} correct@if (k.skipped) { · {{ k.skipped }} filtered out } · <b [class.no]="k.bad.length">{{ k.bad.length }} with problems</b>@if (k.calls && k.calls !== k.will_dial) { · {{ k.calls }} call{{ k.calls === 1 ? '' : 's' }} (rows for one contact share a call) }@if (k.tests) { · {{ k.tests }} test number{{ k.tests === 1 ? '' : 's' }} left out }</p>
+              </div>
+              @if (k.conversion; as cv) {
+                <div class="nm-cv">
+                  <div class="nm-cv-top">
+                    <b>Agent input preview</b>
+                    <span class="nm-pill">{{ cv.label || cv.mode || 'Direct' }}</span>
+                    @if (cv.enrichment?.enabled) {
+                      <span class="nm-pill enr">Enriched via {{ cv.enrichment?.lookup_key }}</span>
+                    }
+                    @if (cv.agent_inputs_preview?.length) {
+                      <button type="button" class="nm-btn sm" style="margin-left:auto" (click)="showConvPreview.set(!showConvPreview())">
+                        {{ showConvPreview() ? 'Hide preview' : 'Show preview' }}
+                      </button>
+                    }
+                  </div>
+                  @if (cv.summary) { <p class="nm-hero-s" style="margin:0">{{ cv.summary }}</p> }
+                  @if (enrichedTags(cv).length) {
+                    <div class="nm-cv-top">
+                      @for (c of enrichedTags(cv); track c.key) {
+                        <span class="nm-pill" [class.lkp]="c.source === 'lookup'" [class.enr]="c.source !== 'lookup'" [title]="c.enrich_name || c.source">
+                          {{ c.key }} ({{ c.source === 'lookup' ? 'Lookup' : c.source === 'enriched_fanout' ? 'Enriched 1:N' : 'Enriched' }})
+                        </span>
+                      }
+                    </div>
+                  }
+                  @if (showConvPreview() && cv.agent_inputs_preview?.length) {
+                    <div class="nm-table" style="background:var(--m-bg)">
+                      <div class="nm-scroll" style="max-height:175px">
+                        <table>
+                          <thead>
+                            <tr>@for (col of convCols(cv); track col) { <th>{{ col }}@if (isEnrichedCol(cv, col)) { <small>Enriched</small> }</th> }</tr>
+                          </thead>
+                          <tbody>
+                            @for (row of cv.agent_inputs_preview; track $index) {
+                              <tr>@for (col of convCols(cv); track col) { <td>{{ row[col] || '—' }}</td> }</tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  }
+                </div>
+              }              @if (k.bad.length) {
                 <ul class="nm-kinds" aria-label="Problems by kind">
                   @for (g of groups(); track g.kind) { <li><b>{{ g.count }}</b> {{ g.label }}</li> }
                 </ul>
@@ -409,12 +479,23 @@ export class NewCampaignComponent {
   protected readonly est = signal<WizardEstimate | null>(null);
   protected readonly busy = signal(false);
   protected readonly result = signal<WizardStarted | null>(null);
+  protected readonly showConvPreview = signal(true);
   private slotSeq = 0;
   private estSeq = 0;
   private started = false;
 
   /** Starts compact; opens up when a table of rows or the grid of slots needs the room. */
-  protected readonly wide = computed(() => !!this.check()?.bad.length || (this.step() === 2 && this.mode() === 'later'));
+  protected readonly wide = computed(() => !!this.check()?.bad.length || !!this.check()?.conversion?.agent_inputs_preview?.length || (this.step() === 2 && this.mode() === 'later'));
+  protected convCols(cv: WizardConversionPreview): string[] {
+    const first = cv.agent_inputs_preview?.[0];
+    return first ? Object.keys(first) : [];
+  }
+  protected enrichedTags(cv: WizardConversionPreview) {
+    return (cv.agent_input_columns || []).filter((c) => c.source !== 'sheet').slice(0, 8);
+  }
+  protected isEnrichedCol(cv: WizardConversionPreview, col: string): boolean {
+    return !!(cv.agent_input_columns || []).find((c) => c.key === col && (c.source === 'enriched' || c.source === 'enriched_fanout'));
+  }
   /** 0 to 1 across the whole flow; drawn as a thin bar under the title. */
   protected readonly progress = computed(() => this.step() === 3 ? 1 : this.step() === 2 ? (this.est() ? 0.92 : 0.68) : this.check() ? 0.42 : this.agent() ? 0.2 : 0.06);
   protected readonly agentInfo = computed(() => this.agents().find((a) => a.key === this.agent()) ?? null);

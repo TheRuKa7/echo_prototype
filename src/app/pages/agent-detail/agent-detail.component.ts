@@ -175,6 +175,7 @@ interface Rules {
   engine: Engine;
   whatsapp: WhatsappConfig;
   data_enrichment: DataEnrichmentConfig;
+  enrichment_ids: string[];
   converters: AgentConvertersConfig;
 }
 const blankPlan = (): InputPlan => ({ mode: 'row', group_by: '', call_columns: [], row_columns: [], order_by: '', order_dir: 'asc', max_rows: 8, overflow: 'split', answers_key: '', remember: true });
@@ -236,23 +237,21 @@ const starterBuilderFor = (side: 'input' | 'output', kind: 'saaniya' | 'pi' | 'b
       skip_values: 'PICKUP_DONE, CANCELLED, CANCELED, CLOSED, DELIVERED, SHORT_CLOSED',
       classify_rules: [
         { column: 'Supp_portal_status', op: 'equals', value: 'No Action', set_flow: 'ACCEPTANCE' },
-        { column: 'final_cdd', op: 'within_days', value: '15', set_flow: 'CDD_15_DAY_FOLLOWUP' },
-        { column: 'Supplier_PO_Date', op: 'lt_today', value: '-7', set_flow: 'LEAD_TIME_CALLING' },
       ],
       cardinality: 'N:1',
-      group_by: 'call_type, supplier_id',
-      sort_by: 'final_cdd',
+      group_by: 'supplier_id',
+      sort_by: 'target_pickup_date',
       max_items_per_call: 20,
       overflow: 'bulk_flag',
       bulk_threshold: 10,
       phonetic_columns: 'spo_id',
       prompt_template: 'PO {{spo_id}}: {{MSN_Description}} | Target {{target_pickup_date}} | CDD {{final_cdd}}',
-      outcomes_json_field: 'po_outcomes_json',
-      join_precedence: '(spo_id, spo_item_id), spo_id, ALL',
+      outcomes_json_field: 'rows',
+      join_precedence: '(spo_id, spo_item_id), spo_id',
       unanswered_status: 'No Response / Unreachable',
       export_mode: 'append_to_original',
-      append_columns: 'AI_Call_Type, AI_Case_Subtype, AI_Call_Status, AI_PO_Status, AI_Confirmed_Schedule, AI_Reason_Or_Blocker, AI_Followup_Needed, AI_Followup_Date, AI_Call_Summary, AI_Call_Batch_ID, AI_Dial_Attempts, AI_Call_Date',
-      include_kpi_dashboard: true,
+      append_columns: 'summary, call status, status reason, outcome status, follow up required, accepted, rejected, reject reason, accept schedule',
+      include_kpi_dashboard: false,
     };
   }
   if (kind === 'pi') {
@@ -353,6 +352,7 @@ const blankRules = (): Rules => ({
   engine: { preset: 'natural', mode: 's2s', s2s: '', stt: '', llm: '', tts: '' },
   whatsapp: blankWhatsapp(),
   data_enrichment: blankEnrichment(),
+  enrichment_ids: [],
   converters: blankConverters(),
 });
 const blankLookup = () => ({
@@ -760,6 +760,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.sheetInferMsg.set('');
     this.convTestResult.set(null);
     this.enrichTestResult.set(null);
+    this.enrichEditor.set(null);
     this.waTestResult.set(null);
   }
   openFieldModal(kind: FieldKind, index: number): void {
@@ -893,14 +894,31 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   enrichTestResult = signal<any>(null);
   convTestBusy = signal(false);
   convTestResult = signal<any>(null);
+  workspaceEnrichments = signal<any[]>([]);
+  enrichSaveBusy = signal(false);
+  enrichEditor = signal<{
+    isNew: boolean;
+    id: string;
+    name: string;
+    description: string;
+    mode: 'single' | 'fanout';
+    lookup_key: string;
+    webhook_url: string;
+    method: 'POST' | 'GET';
+    auth_header: string;
+    common_fields: string;
+    fanout_field: string;
+    fanout_fields: string;
+    sample_lookup_value: string;
+  } | null>(null);
 
   readonly INPUT_CONVERTER_PRESETS = [
     { key: 'pi_open_lines_to_single_row', label: 'PI Industries: Open PO Lines -> Single-Row-Single-Call (8 lines/call)' },
-    { key: 'saaniya_omt_overall_to_single_row', label: 'Saaniya OMT: 42-Col Overall Sheet -> Single-Row-Single-Call (1a–1f, CDD, Lead-Time)' },
+    { key: 'saaniya_omt_overall_to_single_row', label: 'Saaniya OMT Acceptance: 42-Col Sheet (Filter Non-Acceptance & Enrich supplier_id)' },
   ];
   readonly OUTPUT_CONVERTER_PRESETS = [
     { key: 'pi_call_results_to_7sheet', label: 'PI Industries: Call Results -> 7-Sheet 60-Col Report' },
-    { key: 'saaniya_call_results_to_omt_aq_bb', label: 'Saaniya OMT: Call Results -> Original A..AP + AQ..BB + Dashboard' },
+    { key: 'saaniya_call_results_to_omt_aq_bb', label: 'Saaniya OMT Acceptance: 42 OMT Cols + 9 Outcome Columns' },
   ];
 
   setInputsTab(t: 'fields' | 'enrichment' | 'converter'): void {
@@ -1000,6 +1018,197 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
 
   enrichment = computed(() => this.rules().data_enrichment || blankEnrichment());
+  selectedEnrichmentIds = computed(() => this.rules().enrichment_ids || []);
+  activeEnrichments = computed(() => {
+    const lib = this.workspaceEnrichments();
+    const ids = this.selectedEnrichmentIds();
+    const attached = ids.map((id) => lib.find((e) => e.id === id)).filter(Boolean);
+    if (attached.length) return attached;
+    const inline = this.enrichment();
+    return inline?.enabled ? [inline] : [];
+  });
+  enrichmentBadgeFor(key: string): { kind: 'lookup' | 'enriched' | 'enriched_fanout' | 'sheet'; label: string; title: string; via: string } | null {
+    const k = String(key || '').trim();
+    if (!k) return null;
+    const varObj = this.inputs().find((v: any) => v.key === k);
+    const active = this.activeEnrichments();
+    const enabled = active.length > 0 || !!this.enrichment()?.enabled;
+    for (const enr of active) {
+      if (enr.mode === 'fanout' && (enr.fanout_fields || []).includes(k)) {
+        const name = enr.name || enr.lookup_key || 'Webhook';
+        return { kind: 'enriched_fanout', label: 'Enriched 1:N', via: name, title: `Enriched per spawned call via "${name}" (${enr.lookup_key})` };
+      }
+      if ((enr.common_fields || []).includes(k)) {
+        const name = enr.name || enr.lookup_key || 'Webhook';
+        return { kind: 'enriched', label: 'Enriched', via: name, title: `Enriched from "${name}" via lookup key "${enr.lookup_key}"` };
+      }
+      if (enr.lookup_key === k) {
+        const name = enr.name || enr.lookup_key || 'Webhook';
+        return { kind: 'lookup', label: 'Lookup ID', via: name, title: `Sent to "${name}" to enrich supplier/plant fields` };
+      }
+    }
+    if (varObj?.source === 'enriched') {
+      return { kind: 'enriched', label: 'Enriched', via: 'Webhook', title: 'Marked as enriched via webhook' };
+    }
+    if (varObj?.source === 'lookup') {
+      return { kind: 'lookup', label: 'Lookup ID', via: 'Webhook', title: 'Marked as enrichment lookup ID' };
+    }
+    if (enabled) {
+      return { kind: 'sheet', label: 'Sheet', via: 'Upload', title: 'Read directly from uploaded campaign spreadsheet' };
+    }
+    return null;
+  }
+  enrichedInputsCount = computed(() =>
+    this.inputs().filter((v: any) => {
+      const b = this.enrichmentBadgeFor(v.key);
+      return b && (b.kind === 'enriched' || b.kind === 'enriched_fanout');
+    }).length,
+  );
+  isEnrichmentSelected(id: string): boolean {
+    return this.selectedEnrichmentIds().includes(id);
+  }
+  toggleSelectEnrichment(item: any): void {
+    const id = String(item?.id || '');
+    if (!id) return;
+    const cur = this.selectedEnrichmentIds();
+    const exists = cur.includes(id);
+    const nextIds = exists ? cur.filter((x) => x !== id) : [...cur, id];
+    const primary = nextIds.length
+      ? this.workspaceEnrichments().find((e) => e.id === nextIds[0]) || item
+      : null;
+    this.rules.update((r) => ({
+      ...r,
+      enrichment_ids: nextIds,
+      data_enrichment: primary
+        ? {
+            ...(r.data_enrichment || blankEnrichment()),
+            enabled: true,
+            mode: primary.mode === 'fanout' ? 'fanout' : 'single',
+            lookup_key: primary.lookup_key || 'supplier_id',
+            webhook_url: primary.webhook_url || '',
+            method: primary.method === 'GET' ? 'GET' : 'POST',
+            auth_header: primary.auth_header || '',
+            common_fields: [...(primary.common_fields || [])],
+            fanout_field: primary.fanout_field || 'spocs',
+            fanout_fields: [...(primary.fanout_fields || [])],
+            sample_lookup_value: primary.sample_lookup_value || '',
+          }
+        : { ...(r.data_enrichment || blankEnrichment()), enabled: false },
+    }));
+    this.say(exists ? `Detached ${item.name}` : `Attached ${item.name}`);
+  }
+  openCreateEnrichment(): void {
+    this.enrichEditor.set({
+      isNew: true,
+      id: '',
+      name: '',
+      description: '',
+      mode: 'single',
+      lookup_key: this.inputKeys()[0] || 'supplier_id',
+      webhook_url: 'https://erp.example.com/api/echo/enrich-custom',
+      method: 'POST',
+      auth_header: '',
+      common_fields: 'contact_phone, contact_name, email',
+      fanout_field: 'spocs',
+      fanout_fields: 'spoc_name, spoc_phone, spoc_email',
+      sample_lookup_value: '20105',
+    });
+  }
+  openEditEnrichment(item: any): void {
+    this.enrichEditor.set({
+      isNew: false,
+      id: item.id,
+      name: item.name || '',
+      description: item.description || '',
+      mode: item.mode === 'fanout' ? 'fanout' : 'single',
+      lookup_key: item.lookup_key || 'supplier_id',
+      webhook_url: item.webhook_url || '',
+      method: item.method === 'GET' ? 'GET' : 'POST',
+      auth_header: item.auth_header || '',
+      common_fields: (item.common_fields || []).join(', '),
+      fanout_field: item.fanout_field || 'spocs',
+      fanout_fields: (item.fanout_fields || []).join(', '),
+      sample_lookup_value: item.sample_lookup_value || '',
+    });
+  }
+  closeEnrichEditor(): void { this.enrichEditor.set(null); }
+  patchEnrichEditor(part: Record<string, any>): void {
+    this.enrichEditor.update((d) => (d ? { ...d, ...part } : d));
+  }
+  async loadEnrichments(): Promise<void> {
+    try {
+      const r = await this.api.enrichments();
+      this.workspaceEnrichments.set(Array.isArray(r.enrichments) ? r.enrichments : []);
+    } catch { /* ignore if offline */ }
+  }
+  async saveEnrichEditor(andAttach = false): Promise<void> {
+    const ed = this.enrichEditor();
+    if (!ed || this.enrichSaveBusy()) return;
+    this.enrichSaveBusy.set(true);
+    this.error.set('');
+    const splitCsv = (s: string) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const payload = {
+      name: ed.name.trim(),
+      description: ed.description.trim(),
+      mode: ed.mode,
+      lookup_key: ed.lookup_key.trim(),
+      webhook_url: ed.webhook_url.trim(),
+      method: ed.method,
+      auth_header: ed.auth_header.trim(),
+      common_fields: splitCsv(ed.common_fields),
+      fanout_field: ed.fanout_field.trim() || 'spocs',
+      fanout_fields: ed.mode === 'fanout' ? splitCsv(ed.fanout_fields) : [],
+      sample_lookup_value: ed.sample_lookup_value.trim(),
+    };
+    try {
+      const res = ed.isNew
+        ? await this.api.createEnrichment(payload)
+        : await this.api.updateEnrichment(ed.id, payload);
+      const savedItem = res.enrichment;
+      await this.loadEnrichments();
+      if (savedItem && (andAttach || !ed.isNew)) {
+        const cur = this.selectedEnrichmentIds();
+        if (andAttach && !cur.includes(savedItem.id)) {
+          this.toggleSelectEnrichment(savedItem);
+        } else if (cur[0] === savedItem.id) {
+          this.rules.update((r) => ({
+            ...r,
+            data_enrichment: {
+              ...(r.data_enrichment || blankEnrichment()),
+              enabled: true,
+              mode: savedItem.mode,
+              lookup_key: savedItem.lookup_key,
+              webhook_url: savedItem.webhook_url,
+              method: savedItem.method,
+              auth_header: savedItem.auth_header || '',
+              common_fields: [...(savedItem.common_fields || [])],
+              fanout_field: savedItem.fanout_field || 'spocs',
+              fanout_fields: [...(savedItem.fanout_fields || [])],
+              sample_lookup_value: savedItem.sample_lookup_value || '',
+            },
+          }));
+        }
+      }
+      this.enrichEditor.set(null);
+      this.say(ed.isNew ? `Created enrichment "${savedItem?.name || payload.name}"` : `Updated enrichment "${savedItem?.name || payload.name}"`);
+    } catch (e: any) {
+      this.error.set(e?.message || 'Could not save enrichment');
+    } finally {
+      this.enrichSaveBusy.set(false);
+    }
+  }
+  async deleteEnrichmentItem(item: any): Promise<void> {
+    if (!item?.id || item.builtin) return;
+    try {
+      await this.api.deleteEnrichment(item.id);
+      if (this.isEnrichmentSelected(item.id)) this.toggleSelectEnrichment(item);
+      await this.loadEnrichments();
+      if (this.enrichEditor()?.id === item.id) this.enrichEditor.set(null);
+      this.say(`Deleted enrichment "${item.name}"`);
+    } catch (e: any) {
+      this.error.set(e?.message || 'Could not delete enrichment');
+    }
+  }
   converters = computed(() => this.rules().converters || blankConverters());
   enrichCommonText(): string { return (this.enrichment().common_fields || []).join(', '); }
   setEnrichCommonText(v: string): void {
@@ -1044,11 +1253,26 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     });
     this.say('Loaded Supplier ID -> Phone, Name, Email preset');
   }
-  async runEnrichmentTest(): Promise<void> {
+  async runEnrichmentTest(overrideItem?: any): Promise<void> {
     if (this.enrichTestBusy()) return;
     this.enrichTestBusy.set(true); this.error.set('');
+    const splitCsv = (s: any) => Array.isArray(s) ? s : String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const payload = overrideItem
+      ? {
+          enabled: true,
+          mode: overrideItem.mode === 'fanout' ? 'fanout' : 'single',
+          lookup_key: overrideItem.lookup_key || 'supplier_id',
+          webhook_url: overrideItem.webhook_url || '',
+          method: overrideItem.method || 'POST',
+          auth_header: overrideItem.auth_header || '',
+          common_fields: splitCsv(overrideItem.common_fields),
+          fanout_field: overrideItem.fanout_field || 'spocs',
+          fanout_fields: splitCsv(overrideItem.fanout_fields),
+          sample_lookup_value: overrideItem.sample_lookup_value || '',
+        }
+      : this.enrichment();
     try {
-      const r = await this.api.testAgentEnrichment(this.key, this.enrichment());
+      const r = await this.api.testAgentEnrichment(this.key, payload);
       this.enrichTestResult.set(r);
     } catch (e: any) {
       this.error.set(e.message || 'Could not test enrichment webhook');
@@ -1056,32 +1280,47 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       this.enrichTestBusy.set(false);
     }
   }
-  addFetchedEnrichFields(): void {
-    const cfg = this.enrichment();
+  addFetchedEnrichFields(overrideCfg?: any): void {
+    const splitCsv = (s: any) => Array.isArray(s) ? s : String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const rawCfg = overrideCfg || this.activeEnrichments()[0] || this.enrichment();
+    const cfg = {
+      ...rawCfg,
+      common_fields: splitCsv(rawCfg.common_fields),
+      fanout_fields: splitCsv(rawCfg.fanout_fields),
+    };
     const res = this.enrichTestResult();
     const cur = [...this.inputs()];
-    const existing = new Set(cur.map((v) => v.key));
-    const guess = (k: string, s = '') => /phone|mobile|tel/.test(k) ? 'phone' : /email/.test(k) ? 'email' : /date|eta/.test(k) ? 'date' : 'string';
+    const existingIdx = new Map(cur.map((v, idx) => [v.key, idx]));
+    const guess = (k: string, _s = '') => /phone|mobile|tel/.test(k) ? 'phone' : /email/.test(k) ? 'email' : /date|eta/.test(k) ? 'date' : 'string';
     const candidates: any[] = [];
-    if (cfg.lookup_key) candidates.push({ key: cfg.lookup_key, type: 'string', sample: cfg.sample_lookup_value || '', share_on_call: true, allow_empty: false });
-    if (Array.isArray(res?.fields_to_add) && res.fields_to_add.length) {
-      candidates.push(...res.fields_to_add);
+    if (cfg.lookup_key) candidates.push({ key: cfg.lookup_key, type: 'string', sample: cfg.sample_lookup_value || '', share_on_call: false, allow_empty: false, source: 'lookup' });
+    if (!overrideCfg && Array.isArray(res?.fields_to_add) && res.fields_to_add.length) {
+      for (const f of res.fields_to_add) candidates.push({ ...f, source: 'enriched' });
     } else {
-      for (const k of cfg.common_fields || []) candidates.push({ key: k, type: guess(k), sample: '', share_on_call: true, allow_empty: false });
+      for (const k of cfg.common_fields || []) candidates.push({ key: k, type: guess(k), sample: '', share_on_call: true, allow_empty: false, source: 'enriched' });
       if (cfg.mode === 'fanout') {
-        for (const k of cfg.fanout_fields || []) candidates.push({ key: k, type: guess(k), sample: '', share_on_call: true, allow_empty: false });
+        for (const k of cfg.fanout_fields || []) candidates.push({ key: k, type: guess(k), sample: '', share_on_call: true, allow_empty: false, source: 'enriched' });
       }
     }
     let added = 0;
+    let tagged = 0;
     for (const c of candidates) {
-      if (!c.key || existing.has(c.key)) continue;
-      cur.push({ key: c.key, sample: c.sample || '', type: c.type || 'string', transform: '', share_on_call: true, allow_empty: !!c.allow_empty });
-      existing.add(c.key);
+      if (!c.key) continue;
+      if (existingIdx.has(c.key)) {
+        const i = existingIdx.get(c.key)!;
+        if (!cur[i].source || cur[i].source !== c.source) {
+          cur[i] = { ...cur[i], source: c.source };
+          tagged += 1;
+        }
+        continue;
+      }
+      cur.push({ key: c.key, sample: c.sample || '', type: c.type || 'string', transform: '', share_on_call: c.share_on_call !== false, allow_empty: !!c.allow_empty, source: c.source || 'enriched' });
+      existingIdx.set(c.key, cur.length - 1);
       added += 1;
     }
     this.inputs.set(cur);
     if (!this.settings().primary_id_key && cfg.lookup_key) this.patchSettings({ primary_id_key: cfg.lookup_key });
-    this.say(added ? `Added ${added} enriched field${added === 1 ? '' : 's'} to Inputs` : 'All enriched fields are already in Inputs');
+    this.say(added || tagged ? `Synced ${added} new + ${tagged} tagged input field(s)` : 'All enriched fields are already synced in Inputs');
   }
   patchConverter(side: 'input' | 'output', c: Partial<SheetConverterConfig>): void {
     this.rules.update((r) => {
@@ -1388,6 +1627,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       }
     });
     this.api.ozonetelCampaigns(true).then(r => this.oznCampaigns.set(r.campaigns || [])).catch(() => this.oznCampaigns.set([]));
+    this.loadEnrichments();
     this.api.agentList(false).then((r) => this.peerAgents.set((r.agents || []).map((a: any) => ({
       key: a.key, label: a.label || a.key, ozonetel_campaign: a.ozonetel_campaign || '',
     })))).catch(() => this.peerAgents.set([]));
@@ -1471,6 +1711,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
         engine: { ...br.engine, ...(a.engine || {}) },
         whatsapp: savedWa,
         data_enrichment: a.data_enrichment ? { ...br.data_enrichment, ...structuredClone(a.data_enrichment) } : br.data_enrichment,
+        enrichment_ids: Array.isArray(a.enrichment_ids) ? [...a.enrichment_ids] : [],
         converters: a.converters
           ? {
               input: {
@@ -1562,6 +1803,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
           tool_policy: d.toolPolicy,
           whatsapp: d.rules.whatsapp,
           data_enrichment: d.rules.data_enrichment,
+          enrichment_ids: d.rules.enrichment_ids,
           converters: d.rules.converters,
         });
       }

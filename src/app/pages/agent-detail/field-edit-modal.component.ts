@@ -130,6 +130,15 @@ const SUB_TYPES = ['string', 'number', 'date', 'boolean', 'enum'];
                 <input class="input" [ngModel]="d.sample || ''" (ngModelChange)="patch({ sample: $event })" placeholder="Example value shown in previews" aria-label="Sample value" />
               </label>
 
+              <label class="field">
+                <span class="field-label">Data source</span>
+                <select class="select" [ngModel]="d.source || 'sheet'" (ngModelChange)="patch({ source: $event })" aria-label="Input data source">
+                  <option value="sheet">Uploaded sheet column</option>
+                  <option value="lookup">Lookup key (sent to enrichment webhook)</option>
+                  <option value="enriched">Enriched via webhook</option>
+                </select>
+              </label>
+
               <div class="fe-toggles">
                 <label class="fe-toggle-row">
                   <span class="switch"><input type="checkbox" [checked]="d.share_on_call !== false" (change)="patch({ share_on_call: $any($event.target).checked })" aria-label="Say on call" /><i></i></span>

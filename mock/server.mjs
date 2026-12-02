@@ -11,6 +11,7 @@ import { randomUUID, randomInt } from 'node:crypto';
 import { writeXlsx, readXlsx, zip } from './xlsx.mjs';
 import { PI_ORG, PI_ROUTE, PI_USERS, piAgent, piCampaign } from './pi-seed.mjs';
 import { applySaaniyaV3 } from './saaniya-seed.mjs';
+import { validateConverterConfig, runInputConverter, runOutputConverter } from './converter-engine.mjs';
 import { trackerAgent, trackerCampaign } from './rows-seed.mjs';
 import { simulate, record, reOutcome, planAttempts, rowTiming, RETRY } from './ozonetel.mjs';
 import { INTEGRATION_CATALOG } from './integrations.mjs';
@@ -275,11 +276,78 @@ function agentDefaults(a) {
     fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
     sample_lookup_value: 'SUP-10482',
   };
+  a.enrichment_ids ||= a.data_enrichment.enabled ? ['enr_supplier_contact'] : [];
   a.converters ||= {
     input: { mode: 'none', preset: '', webhook_url: '', note: '' },
     output: { mode: 'none', preset: '', webhook_url: '', note: '' },
   };
   return a;
+}
+const ENRICHMENT_STORE = new Map();
+function enrichmentsForOrg(org = 'org_moglix') {
+  if (!ENRICHMENT_STORE.has(org)) {
+    ENRICHMENT_STORE.set(org, [
+      {
+        id: 'enr_supplier_contact',
+        org_id: org,
+        builtin: true,
+        name: 'Supplier Contact Lookup (1:1)',
+        description: 'Look up contact phone, contact person, supplier name, and email from supplier_id.',
+        enabled: true,
+        mode: 'single',
+        lookup_key: 'supplier_id',
+        webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
+        method: 'POST',
+        auth_header: '',
+        common_fields: ['contact_phone', 'contact_name', 'supplier_name', 'email'],
+        fanout_field: 'spocs',
+        fanout_fields: [],
+        sample_lookup_value: '20105',
+      },
+      {
+        id: 'enr_plant_spocs',
+        org_id: org,
+        builtin: true,
+        name: 'Plant KAM + 4 SPOCs Fan-out (1:N)',
+        description: 'Resolve common KAM & plant metadata plus 4 SPOC calls per uploaded plant_id.',
+        enabled: true,
+        mode: 'fanout',
+        lookup_key: 'plant_id',
+        webhook_url: 'https://erp.example.com/api/echo/enrich-plant',
+        method: 'POST',
+        auth_header: '',
+        common_fields: ['kam_name', 'plant_name'],
+        fanout_field: 'spocs',
+        fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
+        sample_lookup_value: 'PLT-GUJ-04',
+      },
+      {
+        id: 'enr_po_erp_details',
+        org_id: org,
+        builtin: true,
+        name: 'ERP PO & Buyer Details (1:1)',
+        description: 'Fetch buyer name, receiving plant, and credit terms from po_number.',
+        enabled: true,
+        mode: 'single',
+        lookup_key: 'po_number',
+        webhook_url: 'https://erp.example.com/api/echo/enrich-po',
+        method: 'POST',
+        auth_header: '',
+        common_fields: ['buyer_name', 'plant_name', 'payment_terms'],
+        fanout_field: 'spocs',
+        fanout_fields: [],
+        sample_lookup_value: '4500031001',
+      },
+    ]);
+  }
+  return ENRICHMENT_STORE.get(org);
+}
+function agentEnrichments(a) {
+  const orgList = enrichmentsForOrg(a?.org_id || 'org_moglix');
+  const ids = Array.isArray(a?.enrichment_ids) ? a.enrichment_ids : [];
+  const resolved = ids.map((id) => orgList.find((e) => e.id === id)).filter(Boolean);
+  if (resolved.length) return resolved;
+  return a?.data_enrichment?.enabled ? [a.data_enrichment] : [];
 }
 const planOf = (a) => ({ mode: 'row', max_rows: 8, overflow: 'split', order_dir: 'asc', call_columns: [], row_columns: [], ...(a?.input_plan || {}) });
 
@@ -1854,9 +1922,13 @@ function sheetFor(a, r, filename, injectDummy = true) {
   }
   const live = r.rows.filter((x) => !x.check?.is_dummy);
   const active = live.filter((x) => !x.skipped_reason);
+  const conversion = live.length
+    ? runInputConverter(a, live.map((x) => x.ctx), a.converters?.input || {}, { enrichments: agentEnrichments(a) })
+    : null;
   return { file: filename, rows: live.length, will_dial: active.length - bad.length - tests,
     skipped: skipped.length, skipped_rows: skipped,
     calls: groupRows(a, active.filter((x) => !x.bad)).length, bad, tests, dummies,
+    conversion,
     matched: r.proposal.filter((m) => m.index !== null).map((m) => m.column), missing: r.proposal.filter((m) => m.index === null && !m.optional).map((m) => m.column), columns,
     fixed: active.filter((x) => x.check?.fixes.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.fixes.map((f) => f.note) })),
     warnings: active.filter((x) => x.check?.warnings.length && !x.bad).map((x) => ({ row: x.row + 1, notes: x.check.warnings.map((f) => f.note) })),
@@ -2208,14 +2280,14 @@ on('POST', '/api/agents', ({ res, body, q }) => {
     synced_platform: null, sync_status: null, sync_last_error: null, synced_at: null, created_at: nowIso(), updated_at: nowIso(), updated_by: signedInEmail,
   };
   agentDefaults(a);
-  if (from) for (const k of ['input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'converters']) a[k] = structuredClone(from[k]);
+  if (from) for (const k of ['input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'enrichment_ids', 'converters']) a[k] = structuredClone(from[k]);
   agents.unshift(a); json(res, 201, { agent: a });
 });
 on('GET', '/api/agents/:key', ({ res, p }) => { const a = agentByKey(p.key); a ? json(res, 200, { agent: a }) : fail(res, 404, 'Agent not found'); });
 on('PUT', '/api/agents/:key', ({ res, p, body }) => {
   const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
   if (body.ozonetel_campaign && foreignLine(body.ozonetel_campaign, a.org_id || 'org_moglix')) return fail(res, 403, 'That calling line belongs to another workspace. Pick one of this workspace\'s own lines.');
-  for (const k of ['label', 'description', 'voice', 'ozonetel_campaign', 'ozonetel_type', 'primary_id_key', 'primary_id_label', 'input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'converters']) if (k in body) a[k] = body[k];
+  for (const k of ['label', 'description', 'voice', 'ozonetel_campaign', 'ozonetel_type', 'primary_id_key', 'primary_id_label', 'input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'enrichment_ids', 'converters']) if (k in body) a[k] = body[k];
   if ('sync_target' in body) {
     a.sync_target = body.sync_target || { type: 'none', url: '' };
     a.synced_platform = a.sync_target.type === 'none' ? null : a.sync_target.type;
@@ -2347,6 +2419,76 @@ on('POST', '/api/agents/:key/infer-sheet', ({ req, res, p, raw: buf }) => {
   json(res, 200, { file: form.file.filename, kind, row_count: data.length, columns: cols });
 });
 
+on('GET', '/api/enrichments', ({ res, q }) => {
+  json(res, 200, { enrichments: enrichmentsForOrg(orgOf(q)) });
+});
+on('POST', '/api/enrichments', ({ res, q, body }) => {
+  const org = orgOf(q);
+  const name = String(body?.name || '').trim();
+  const lookupKey = String(body?.lookup_key || '').trim();
+  const webhookUrl = String(body?.webhook_url || '').trim();
+  if (!name) return fail(res, 400, 'Enrichment name is required');
+  if (!lookupKey) return fail(res, 400, 'Lookup ID column is required');
+  if (webhookUrl && !/^https?:\/\/\S+/i.test(webhookUrl)) return fail(res, 400, 'Enter a valid http:// or https:// webhook URL');
+  const item = {
+    id: `enr_${randomUUID().slice(0, 8)}`,
+    org_id: org,
+    builtin: false,
+    name,
+    description: String(body?.description || '').trim(),
+    enabled: true,
+    mode: body?.mode === 'fanout' ? 'fanout' : 'single',
+    lookup_key: lookupKey,
+    webhook_url: webhookUrl || 'https://erp.example.com/api/echo/enrich',
+    method: body?.method === 'GET' ? 'GET' : 'POST',
+    auth_header: String(body?.auth_header || ''),
+    common_fields: Array.isArray(body?.common_fields) ? body.common_fields.map((s) => String(s || '').trim()).filter(Boolean) : [],
+    fanout_field: String(body?.fanout_field || 'spocs').trim() || 'spocs',
+    fanout_fields: Array.isArray(body?.fanout_fields) ? body.fanout_fields.map((s) => String(s || '').trim()).filter(Boolean) : [],
+    sample_lookup_value: String(body?.sample_lookup_value || '').trim(),
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  };
+  enrichmentsForOrg(org).push(item);
+  json(res, 201, { enrichment: item });
+});
+on('PUT', '/api/enrichments/:id', ({ res, p, q, body }) => {
+  const org = orgOf(q);
+  const list = enrichmentsForOrg(org);
+  const item = list.find((e) => e.id === p.id);
+  if (!item) return fail(res, 404, 'Enrichment not found');
+  if (body?.webhook_url && !/^https?:\/\/\S+/i.test(String(body.webhook_url).trim())) {
+    return fail(res, 400, 'Enter a valid http:// or https:// webhook URL');
+  }
+  for (const k of ['name', 'description', 'mode', 'lookup_key', 'webhook_url', 'method', 'auth_header', 'common_fields', 'fanout_field', 'fanout_fields', 'sample_lookup_value']) {
+    if (k in (body || {})) item[k] = body[k];
+  }
+  item.updated_at = nowIso();
+  // Sync attached agents' primary data_enrichment snapshot when this enrichment is first in enrichment_ids.
+  for (const ag of agents) {
+    if ((ag.org_id || 'org_moglix') !== org) continue;
+    if (Array.isArray(ag.enrichment_ids) && ag.enrichment_ids[0] === item.id) {
+      ag.data_enrichment = { ...ag.data_enrichment, enabled: ag.data_enrichment?.enabled !== false, ...structuredClone(item) };
+    }
+  }
+  json(res, 200, { enrichment: item });
+});
+on('DELETE', '/api/enrichments/:id', ({ res, p, q }) => {
+  const org = orgOf(q);
+  const list = enrichmentsForOrg(org);
+  const idx = list.findIndex((e) => e.id === p.id);
+  if (idx < 0) return fail(res, 404, 'Enrichment not found');
+  if (list[idx].builtin) return fail(res, 400, 'Built-in enrichments cannot be deleted; detach it from the agent instead.');
+  const [removed] = list.splice(idx, 1);
+  for (const ag of agents) {
+    if ((ag.org_id || 'org_moglix') !== org) continue;
+    if (Array.isArray(ag.enrichment_ids)) {
+      ag.enrichment_ids = ag.enrichment_ids.filter((id) => id !== removed.id);
+    }
+  }
+  json(res, 200, { deleted: true, id: removed.id });
+});
+
 on('POST', '/api/agents/:key/enrichment/test', ({ res, p, body }) => {
   const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
   const cfg = body || {};
@@ -2447,210 +2589,14 @@ on('POST', '/api/agents/:key/converter/test', ({ res, p, body }) => {
   const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
   const side = body?.side === 'output' ? 'output' : 'input';
   const cfg = body || {};
-  const mode = cfg.mode || 'none';
-  if (mode === 'none') {
-    return json(res, 200, {
-      ok: true,
-      side,
-      mode: 'none',
-      summary: 'Pass-through enabled — Echo reads/writes the spreadsheet directly with no converter transform.',
-      preview_rows: [],
-    });
-  }
-  if (mode === 'script') {
-    const rawCode = String(cfg.script_code || '');
-    const code = rawCode.trim();
-    if (!code) return fail(res, 400, 'Enter or upload converter Python, YAML, or JSON before testing.');
-    const fmt = cfg.script_format === 'json' ? 'json' : cfg.script_format === 'yaml' ? 'yaml' : 'python';
-    let parsedSpec = null;
-    if (fmt === 'json') {
-      try { parsedSpec = JSON.parse(code); }
-      catch (e) { return fail(res, 400, `Invalid JSON converter spec: ${e.message}`); }
-    } else if (fmt === 'yaml') {
-      if (/^[ ]*\t/m.test(rawCode)) return fail(res, 400, 'Invalid YAML: tabs are not allowed for indentation (use spaces).');
-      const kvLines = code.split(/\r?\n/).filter((l) => /^\s*[A-Za-z0-9_.-]+\s*:/.test(l) && !/^\s*#/.test(l));
-      if (!kvLines.length) return fail(res, 400, 'Invalid YAML converter spec: expected key: value fields.');
-    } else {
-      const hasFn = /def\s+(convert_input|convert_output|convert)\s*\(/.test(code);
-      if (!hasFn) return fail(res, 400, 'Python converter must define def convert_input(rows, ...): or def convert_output(source_rows, call_results):');
-    }
-    const lineCount = code.split(/\r?\n/).length;
-    if (side === 'input') {
-      const grpMatch = /group_by"?\s*:\s*(?:\[\s*"([^"]+)"|([^\n]+))/.exec(code);
-      const grpLabel = parsedSpec?.grouping?.group_by?.join(', ') || (grpMatch?.[1] || grpMatch?.[2] || 'supplier_code').trim();
-      return json(res, 200, {
-        ok: true,
-        validated: true,
-        side: 'input',
-        mode: 'script',
-        script_format: fmt,
-        lines: lineCount,
-        latency_ms: 42,
-        source_shape: `Uploaded workbook (${fmt.toUpperCase()} script · ${lineCount} lines)`,
-        target_shape: `Echo Campaign_Calls grouped by [${grpLabel}] with _orig_row_idx lineage`,
-        summary: `Validated ${fmt.toUpperCase()} input converter (${lineCount} lines). Simulated 20 uploaded rows → 4 outbound call batches.`,
-        stats: { script_format: fmt, lines: lineCount, source_rows: 20, calls_generated: 4 },
-        preview_rows: [
-          { call_batch_id: 'BATCH_01', group_key: grpLabel.split(',')[0].trim() + ': S-101', items_count: 6, orig_row_idx_range: '1..6' },
-          { call_batch_id: 'BATCH_02', group_key: grpLabel.split(',')[0].trim() + ': S-102', items_count: 8, orig_row_idx_range: '7..14' },
-        ],
-      });
-    }
-    const exportMatch = /export_mode"?\s*:\s*"?([a-z_]+)/.exec(code);
-    const expMode = parsedSpec?.export_mode || exportMatch?.[1] || 'append_to_original';
-    const sheets = Array.isArray(parsedSpec?.sheets) && parsedSpec.sheets.length
-      ? parsedSpec.sheets.map((s) => s.name || s).filter(Boolean)
-      : expMode === 'multi_sheet_views'
-        ? ['Summary', 'Call Report', 'Escalations']
-        : ['Results (Original + AI Output)', 'KPI_Summary_Dashboard'];
-    return json(res, 200, {
-      ok: true,
-      validated: true,
-      side: 'output',
-      mode: 'script',
-      script_format: fmt,
-      lines: lineCount,
-      latency_ms: 46,
-      source_shape: 'Echo Call_Results + outcomes_json',
-      target_shape: `${fmt.toUpperCase()} script export (${expMode})`,
-      summary: `Validated ${fmt.toUpperCase()} output converter (${lineCount} lines). Simulated 4 calls → 20 source rows (${expMode}).`,
-      stats: { script_format: fmt, lines: lineCount, calls_in: 4, rows_exported: 20 },
-      sheets,
-      preview_rows: [
-        { _orig_row_idx: 1, key: 'S-101 / PO-45001', AI_Call_Status: 'Connected / Live Conversation', AI_Outcome: 'Confirmed on Schedule' },
-        { _orig_row_idx: 2, key: 'S-102 / PO-45002', AI_Call_Status: 'Ringing / No Answer', AI_Outcome: 'No Response / Unreachable' },
-      ],
-    });
-  }
-  if (mode === 'builder') {
-    const b = cfg.builder || {};
-    if (side === 'input') {
-      const grp = b.group_by || 'supplier_code';
-      const maxItems = Number(b.max_items_per_call) || 8;
-      const firstFlow = (Array.isArray(b.classify_rules) && b.classify_rules[0]?.set_flow) || 'default_flow';
-      return json(res, 200, {
-        ok: true,
-        side: 'input',
-        mode: 'builder',
-        latency_ms: 38,
-        source_shape: `Raw workbook (${b.skip_column ? `skip ${b.skip_column} in [${b.skip_values || ''}]` : 'no skip filter'})`,
-        target_shape: `${b.cardinality || 'N:1'} Campaign_Calls (group by [${grp}], max ${maxItems}/call, ${b.overflow || 'split'})`,
-        summary: `Visual builder (${b.cardinality || 'N:1'}, ${Array.isArray(b.classify_rules) ? b.classify_rules.length : 0} classify rule(s)): simulated 24 rows → 3 skipped, 21 routed into 4 outbound call batches.`,
-        stats: { source_rows: 24, skipped: 3, calls_generated: 4, max_items_per_call: maxItems },
-        preview_rows: [
-          { call_batch_id: 'BLD_01', group_by: grp, flow: firstFlow, items_in_call: Math.min(maxItems, 6), orig_row_lineage: b.preserve_orig_row_idx !== false ? 'preserved' : 'off' },
-          { call_batch_id: 'BLD_02', group_by: grp, flow: firstFlow, items_in_call: Math.min(maxItems, 8), orig_row_lineage: b.preserve_orig_row_idx !== false ? 'preserved' : 'off' },
-        ],
-      });
-    }
-    const expMode = b.export_mode === 'multi_sheet_views' ? 'multi_sheet_views' : 'append_to_original';
-    const sheets = expMode === 'multi_sheet_views'
-      ? [...(Array.isArray(b.sheets) && b.sheets.length ? b.sheets.map((s) => s.name).filter(Boolean) : ['All Results']), ...(b.include_kpi_dashboard ? ['KPI_Summary_Dashboard'] : [])]
-      : ['Original_Columns_Plus_AI', ...(b.include_kpi_dashboard ? ['KPI_Summary_Dashboard'] : [])];
-    return json(res, 200, {
-      ok: true,
-      side: 'output',
-      mode: 'builder',
-      latency_ms: 41,
-      source_shape: `Echo Call_Results (${b.outcomes_json_field || 'line_outcomes_json'})`,
-      target_shape: expMode === 'multi_sheet_views' ? `Multi-sheet workbook (${sheets.length} sheets)` : 'Original sheet preserved + appended AI columns',
-      summary: `Visual output builder (${expMode}): joined via [${b.join_precedence || '_orig_row_idx'}], fallback "${b.unanswered_status || 'No Response'}".`,
-      stats: { calls_in: 4, rows_exported: 24, sheets_generated: sheets.length },
-      sheets,
-      preview_rows: [
-        { join_key: '1 / PO-45001', resolved_status: 'Confirmed', fallback_used: 'No', target_layout: sheets[0] },
-        { join_key: '2 / PO-45002', resolved_status: b.unanswered_status || 'No Response / Unreachable', fallback_used: 'Yes', target_layout: sheets[0] },
-      ],
-    });
-  }
+  const check = validateConverterConfig(side, cfg);
+  if (!check.ok) return fail(res, 400, check.error);
   if (side === 'input') {
-    if (mode === 'builtin' && /saaniya_omt/.test(cfg.preset || '')) {
-      return json(res, 200, {
-        ok: true,
-        side: 'input',
-        mode,
-        preset: cfg.preset || '',
-        latency_ms: 52,
-        source_shape: '1_Saaniya_User_Input_Overall_OMT.xlsx (42 strict OMT cols A..AP, 1 row per PO line item)',
-        target_shape: 'Acceptance Calls Only (filtered non-acceptance/closed POs out, enriched phone by supplier_id, grouped per supplier)',
-        summary: 'Filtered 46 OMT rows: removed closed & non-acceptance suppliers, retained Acceptance POs and grouped by supplier_id.',
-        stats: { source_rows: 46, filtered_out: 14, acceptance_rows: 32, calls_generated: 6, bulk_calls: 1 },
-        preview_rows: [
-          { supplier_id: '20101', spo_count: 1, Supp_portal_status: 'No Action', decision: 'ACCEPTANCE -> Dial' },
-          { supplier_id: '20106', spo_count: 12, Supp_portal_status: 'No Action', decision: 'ACCEPTANCE (Bulk Portal) -> Dial' },
-          { supplier_id: '20107', spo_count: 2, Supp_portal_status: 'Accepted', decision: 'Filtered out (Non-Acceptance)' },
-          { supplier_id: '20108', spo_count: 2, PO_Item_Status_Value: 'PICKUP_DONE', decision: 'Filtered out (Completed PO)' },
-        ],
-      });
-    }
-    const isPi = mode === 'builtin' || /pi_open_lines/.test(cfg.preset || '');
-    return json(res, 200, {
-      ok: true,
-      side: 'input',
-      mode,
-      preset: cfg.preset || '',
-      latency_ms: mode === 'webhook' ? 210 : 48,
-      source_shape: isPi ? 'PI Open PO Lines workbook (26 columns, 1 row per schedule line)' : 'Custom ERP raw workbook via webhook',
-      target_shape: 'Echo Campaign_Calls (Single-Row-Single-Call: up to 8 lines/call + lines_payload_json)',
-      summary: isPi
-        ? 'Converted 18 raw PO schedule lines across 2 suppliers into 3 single-row call records (max 8 lines per call).'
-        : `Webhook ${cfg.webhook_url || ''} normalized 12 uploaded rows into 4 Echo-compatible call rows.`,
-      stats: isPi ? { source_rows: 18, calls_generated: 3, max_lines_per_call: 8 } : { source_rows: 12, calls_generated: 4, max_lines_per_call: 6 },
-      preview_rows: isPi
-        ? [
-            { call_batch_id: 'PI_B01_S101', supplier_code: 'S10042', supplier_name: 'Signode India Ltd', phone_number: '9820411890', lines_in_call: 6, call_sequence: '1 of 1' },
-            { call_batch_id: 'PI_B02_S109_1', supplier_code: 'S10089', supplier_name: 'Polyfab Containers', phone_number: '9819220410', lines_in_call: 8, call_sequence: '1 of 2' },
-            { call_batch_id: 'PI_B02_S109_2', supplier_code: 'S10089', supplier_name: 'Polyfab Containers', phone_number: '9819220410', lines_in_call: 4, call_sequence: '2 of 2' },
-          ]
-        : [
-            { call_id: 'ROW_01', contact_name: 'Ramesh Verma', phone_number: '9820112233', mapped_fields: 6 },
-            { call_id: 'ROW_02', contact_name: 'Suresh Iyer', phone_number: '9811445566', mapped_fields: 6 },
-          ],
-    });
+    const out = runInputConverter(a, null, cfg, { enrichments: agentEnrichments(a) });
+    return json(res, 200, out);
   }
-  if (mode === 'builtin' && /saaniya_call_results/.test(cfg.preset || '')) {
-    return json(res, 200, {
-      ok: true,
-      side: 'output',
-      mode,
-      preset: cfg.preset || '',
-      latency_ms: 58,
-      source_shape: 'Echo Call Results (Acceptance calls + skipped non-acceptance rows)',
-      target_shape: 'Overall OMT Output (42 original OMT cols + summary, call status, status reason, outcome status, follow up required, accepted, rejected, reject reason, accept schedule)',
-      summary: 'Expanded 6 Acceptance calls + 14 filtered rows back to all 46 OMT rows preserving columns A..AP plus all 9 required outcome columns.',
-      stats: { calls_in: 6, rows_enriched: 46, new_columns: 9, sheets_generated: 1 },
-      sheets: ['Results (42 OMT cols + 9 Outcome cols)'],
-      preview_rows: [
-        { spo_id: '1953501', 'call status': 'Connected / Live Conversation', 'outcome status': 'Accepted', 'follow up required': 'No', accepted: 'Yes', rejected: 'No', 'accept schedule': '2026-07-25' },
-        { spo_id: '1953611', 'call status': 'Connected / Live Conversation', 'outcome status': 'Rejected', 'follow up required': 'Yes', accepted: 'No', rejected: 'Yes', 'reject reason': 'MOQ mismatch' },
-        { spo_id: '1953701', 'call status': 'Filtered Out', 'outcome status': 'Not In Scope', 'follow up required': 'No', accepted: 'No', rejected: 'No' },
-      ],
-    });
-  }
-  const isPiOut = mode === 'builtin' || /pi_call_results/.test(cfg.preset || '');
-  json(res, 200, {
-    ok: true,
-    side: 'output',
-    mode,
-    preset: cfg.preset || '',
-    latency_ms: mode === 'webhook' ? 245 : 64,
-    source_shape: 'Echo Call_Results (1 row per call + line_outcomes_json)',
-    target_shape: isPiOut ? '4_PI_Final_Output_Campaign_Result.xlsx (7 sheets, 60 columns)' : 'Custom ERP / client report workbook via webhook',
-    summary: isPiOut
-      ? 'Unpacked 3 call results (18 PO lines) into PI SOW v1.2 7-sheet, 60-column workbook (including Escalations & Consolidated Line Output).'
-      : `Webhook ${cfg.webhook_url || ''} formatted 4 call results into client target workbook.`,
-    stats: isPiOut ? { calls_in: 3, lines_unpacked: 18, sheets_generated: 7, total_columns: 60 } : { calls_in: 4, rows_exported: 12, sheets_generated: 2, total_columns: 18 },
-    sheets: isPiOut ? ['Executive Summary', 'Campaign Summary', 'Escalations & Risks', 'Call Audit Trail', 'Consolidated Line Output', 'Unanswered & Retries', 'Raw Transcripts'] : ['Summary', 'Detailed Results'],
-    preview_rows: isPiOut
-      ? [
-          { po_line_key: '45001129-10', supplier_name: 'Signode India Ltd', call_status: 'Confirmed on Schedule', promised_dispatch_date: '05/12/2026', qty_confirmed: 500, sheet_target: 'Consolidated Line Output' },
-          { po_line_key: '45001130-20', supplier_name: 'Polyfab Containers', call_status: 'Escalated — Delay > 7d', promised_dispatch_date: '14/12/2026', qty_confirmed: 250, sheet_target: 'Escalations & Risks' },
-        ]
-      : [
-          { reference_id: 'ROW_01', status: 'Confirmed', updated_at: new Date().toISOString().slice(0, 10) },
-          { reference_id: 'ROW_02', status: 'Callback Requested', updated_at: new Date().toISOString().slice(0, 10) },
-        ],
-  });
+  const out = runOutputConverter(a, null, [], null, cfg);
+  json(res, 200, out);
 });
 
 const KB_LIMITS = { file: ['files', 25, 'Files & connected sources'], text: ['texts', 50, 'Text snippets'], url: ['urls', 200, 'URLs'] };
@@ -2978,9 +2924,55 @@ function fileWithAnswers(c) {
   const head = [...inputs, 'row_state', 'call_status', 'no_answers_reason', 'answers_from', 'dials', 'talk_seconds', ...[...new Set([...callKeys, ...ansKeys].map(ren))], 'call_id'];
   return { head, rows: out };
 }
-on('GET', '/api/campaigns/:id/results.xlsx', ({ res, p }) => {
+on('GET', '/api/campaigns/:id/output-preview', ({ res, p }) => {
   const c = campaignById(p.id); if (!c) return fail(res, 404, 'Campaign not found');
-  const { head, rows } = fileWithAnswers(c);
+  const a = agentByKey(c.agent);
+  const fileRes = fileWithAnswers(c);
+  const conv = runOutputConverter(a, c, [], fileRes, a?.converters?.output || {});
+  json(res, 200, {
+    campaign_id: c.campaign_id,
+    campaign: c.name,
+    status: campaignStatus(c),
+    agent_key: a?.key || c.agent,
+    agent_label: a?.label || c.agent,
+    converter: {
+      mode: conv.mode,
+      preset: conv.preset,
+      label: conv.label,
+      summary: conv.summary,
+      source_shape: conv.source_shape,
+      target_shape: conv.target_shape,
+    },
+    raw: conv.raw,
+    converted: {
+      columns: conv.columns,
+      rows: conv.rows,
+      total: conv.rows.length,
+      sheets: conv.sheet_views,
+    },
+  });
+});
+on('GET', '/api/campaigns/:id/results.xlsx', ({ res, p, q }) => {
+  const c = campaignById(p.id); if (!c) return fail(res, 404, 'Campaign not found');
+  const a = agentByKey(c.agent);
+  const fileRes = fileWithAnswers(c);
+  if (q.get('view') === 'raw') {
+    const conv = runOutputConverter(a, c, [], fileRes, a?.converters?.output || {});
+    const cols = conv.raw.columns;
+    file(res, writeXlsx([cols, ...conv.raw.rows.map((r) => cols.map((k) => r[k] ?? ''))], 'Agent Fetched'), XLSX, `${c.campaign_id}_agent_raw_outputs.xlsx`);
+    return;
+  }
+  const sheetParam = q.get('sheet');
+  if (sheetParam !== null && sheetParam !== '') {
+    const conv = runOutputConverter(a, c, [], fileRes, a?.converters?.output || {});
+    const views = conv.sheet_views || [];
+    const hit = /^\d+$/.test(sheetParam) ? views[Number(sheetParam)] : views.find((v) => v.name === sheetParam);
+    if (hit) {
+      file(res, writeXlsx([hit.columns, ...hit.rows.map((r) => hit.columns.map((k) => r[k] ?? ''))], hit.name), XLSX, `${c.campaign_id}_${hit.name.replace(/[^A-Za-z0-9]+/g, '_')}.xlsx`);
+      return;
+    }
+  }
+  const { head, rows } = fileRes;
   file(res, writeXlsx([head, ...rows.map((r) => head.map((k) => r[k] ?? ''))], 'Results'), XLSX, `${c.campaign_id}_results.xlsx`);
 });
 on('GET', '/api/campaigns/:id/template.xlsx', ({ res, p }) => {

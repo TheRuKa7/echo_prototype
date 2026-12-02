@@ -477,6 +477,18 @@ export class ApiService {
   inferAgentSheet(key: string, file: File, kind: 'input' | 'output' = 'input'): Promise<any> {
     return this.postFile(`/api/agents/${encodeURIComponent(key)}/infer-sheet`, file, { kind });
   }
+  enrichments(): Promise<any> {
+    return this.getJSON('/api/enrichments');
+  }
+  createEnrichment(cfg: any): Promise<any> {
+    return this.sendJSON('/api/enrichments', 'POST', cfg || {});
+  }
+  updateEnrichment(id: string, cfg: any): Promise<any> {
+    return this.sendJSON(`/api/enrichments/${encodeURIComponent(id)}`, 'PUT', cfg || {});
+  }
+  deleteEnrichment(id: string): Promise<any> {
+    return this.sendJSON(`/api/enrichments/${encodeURIComponent(id)}`, 'DELETE');
+  }
   testAgentEnrichment(key: string, cfg: any): Promise<any> {
     return this.sendJSON(`/api/agents/${encodeURIComponent(key)}/enrichment/test`, 'POST', cfg || {});
   }
@@ -662,8 +674,16 @@ export class ApiService {
   stopLiveCall(): Promise<any> {
     return this.sendJSON('/api/live/stop', 'POST', {}, {}, this.webrtcBase);
   }
-  campaignResultsUrl(id: string): string {
-    return this.apiUrl(ENDPOINTS.campaigns.resultsXlsx(id));
+  campaignResultsUrl(id: string, view: 'raw' | 'converted' = 'converted', sheet?: string): string {
+    return this.apiUrl(ENDPOINTS.campaigns.resultsXlsx(id), { view, ...(sheet ? { sheet } : {}) });
+  }
+  async campaignResults(id: string, view: 'raw' | 'converted' = 'converted', sheet?: string): Promise<Blob> {
+    const r = await fetch(this.campaignResultsUrl(id, view, sheet));
+    if (!r.ok) { this.checkUnauthorized(r); throw new Error(`HTTP ${r.status}`); }
+    return r.blob();
+  }
+  campaignOutputPreview(id: string): Promise<any> {
+    return this.getJSON(`/api/campaigns/${encodeURIComponent(id)}/output-preview`);
   }
   /** Plain text transcript of one call, as a file. */
   callTranscriptUrl(id: string): string {

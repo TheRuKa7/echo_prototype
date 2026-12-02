@@ -76,6 +76,11 @@
                   <li class="rw-field" [class.on]="editingField()?.kind === 'input' && editingField()?.index === i" tabindex="0" role="button" (click)="$event.stopPropagation(); openFieldModal('input', i)" (keydown.enter)="$event.stopPropagation(); openFieldModal('input', i)" (keydown.space)="$event.preventDefault(); $event.stopPropagation(); openFieldModal('input', i)" [title]="v.key || ''">
                     <span class="rw-glyph">{{ typeGlyph(v.type) }}</span>
                     <span class="rw-field-name">{{ v.key || '…' }}</span>
+                    @if (enrichmentBadgeFor(v.key); as eb) {
+                      @if (eb.kind !== 'sheet') {
+                        <span class="rw-chip" [class.ok]="eb.kind === 'enriched' || eb.kind === 'enriched_fanout'" [title]="eb.title">{{ eb.label }}</span>
+                      }
+                    }
                     @if (v.allow_empty) { <span class="rw-chip" title="Allow empty">∅</span> }
                   </li>
                 }
@@ -251,7 +256,7 @@
             <div class="seg" role="tablist" aria-label="Input setup sections">
               <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'fields'" [class.on]="inputsTab() === 'fields'" (click)="setInputsTab('fields')">Fields ({{ inputs().length }})</button>
               <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'enrichment'" [class.on]="inputsTab() === 'enrichment'" (click)="setInputsTab('enrichment')">
-                Enrichment@if (enrichment().enabled) { · On }
+                Enrichment@if (activeEnrichments().length) { · {{ activeEnrichments().length }} on }
               </button>
               <button type="button" role="tab" [attr.aria-selected]="inputsTab() === 'converter'" [class.on]="inputsTab() === 'converter'" (click)="setInputsTab('converter')">
                 Converter@if (converterModeLabel('input')) { · {{ converterModeLabel('input') }} }
@@ -272,8 +277,11 @@
                     <span class="rw-glyph">{{ typeGlyph(v.type) }}</span>
                     <span class="ad-field-info">
                       <b class="mono">{{ v.key || 'untitled' }}</b>
-                      <small>{{ v.sample || 'No sample value' }}@if (v.transform === 'phonetic') { · Phonetic }@if (v.allow_empty) { · Optional }</small>
+                      <small>{{ v.sample || 'No sample value' }}@if (v.transform === 'phonetic') { · Phonetic }@if (v.allow_empty) { · Optional }@if (enrichmentBadgeFor(v.key); as eb) { @if (eb.kind !== 'sheet') { · {{ eb.label }} ({{ eb.via }}) } }</small>
                     </span>
+                    @if (enrichmentBadgeFor(v.key); as eb) {
+                      <span class="tag" [class.ok]="eb.kind === 'enriched'" [class.busy]="eb.kind === 'enriched_fanout'" [class.info]="eb.kind === 'lookup'" [class.muted]="eb.kind === 'sheet'" [title]="eb.title">{{ eb.label }}</span>
+                    }
                     <span class="tag">{{ v.type || 'string' }}</span>
                   </button>
                   <span class="ad-field-ops">
@@ -315,64 +323,142 @@
           @if (inputsTab() === 'enrichment') {
             <div class="set-box" style="gap:10px">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap">
-                <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; cursor:pointer">
-                  <input type="checkbox" [ngModel]="enrichment().enabled" (ngModelChange)="patchEnrichment({enabled: !!$event})" />
-                  <span>Enrich thin ID sheets via webhook before calling</span>
-                </label>
-                <div style="display:flex; gap:6px; flex-wrap:wrap">
-                  <button type="button" class="btn btn-sm" (click)="applyEnrichPreset('supplier')">Preset: Supplier ID (1:1)</button>
-                  <button type="button" class="btn btn-sm" (click)="applyEnrichPreset('plant')">Preset: Plant ID → KAM + 4 SPOCs (1:N)</button>
+                <div>
+                  <div class="set-title">Workspace Enrichments ({{ activeEnrichments().length }} attached)</div>
+                  <div class="set-help">Create reusable webhook lookups, attach them to this agent, or edit field mappings.</div>
                 </div>
-              </div>
-              <div class="set-help">Upload sheets that only contain an ID (like <code class="mono">supplier_id</code> or <code class="mono">plant_id</code>). Before calling, Echo looks up missing fields or fans out 1 ID into multiple SPOC calls.</div>
-
-              <div class="ra-two">
-                <label class="field"><span class="field-label">Lookup ID column in sheet</span>
-                  <input class="input mono" [ngModel]="enrichment().lookup_key" (ngModelChange)="patchEnrichment({lookup_key: $event})" placeholder="supplier_id or plant_id" /></label>
-                <label class="field"><span class="field-label">Enrichment mode</span>
-                  <select class="select" [ngModel]="enrichment().mode" (ngModelChange)="patchEnrichment({mode: $event})">
-                    <option value="single">1:1 Lookup (1 row → 1 enriched call)</option>
-                    <option value="fanout">1:N Fan-out (1 ID → multiple SPOC calls)</option>
-                  </select></label>
+                <button type="button" class="btn btn-sm btn-primary" (click)="openCreateEnrichment()">
+                  <app-icon name="plus" [size]="13"></app-icon> New enrichment
+                </button>
               </div>
 
-              <div class="ra-two">
-                <label class="field"><span class="field-label">Webhook URL</span>
-                  <input class="input mono" [ngModel]="enrichment().webhook_url" (ngModelChange)="patchEnrichment({webhook_url: $event})" placeholder="https://erp.example.com/api/echo/enrich" /></label>
-                <label class="field"><span class="field-label">Method &amp; optional auth header</span>
-                  <div style="display:flex; gap:6px">
-                    <select class="select" style="width:92px" [ngModel]="enrichment().method" (ngModelChange)="patchEnrichment({method: $event})">
-                      <option value="POST">POST</option>
-                      <option value="GET">GET</option>
-                    </select>
-                    <input class="input mono" [ngModel]="enrichment().auth_header" (ngModelChange)="patchEnrichment({auth_header: $event})" placeholder="Authorization: Bearer …" />
-                  </div></label>
-              </div>
-
-              <label class="field"><span class="field-label">Common fields fetched (comma-separated)</span>
-                <input class="input mono" [ngModel]="enrichCommonText()" (ngModelChange)="setEnrichCommonText($event)" placeholder="phone_number, supplier_name, email" />
-                <span class="set-help">Attached to the row (for 1:N fan-out, shared across every call for that ID, e.g. <code class="mono">kam_name, plant_name</code>).</span></label>
-
-              @if (enrichment().mode === 'fanout') {
-                <div class="ra-two">
-                  <label class="field"><span class="field-label">Webhook array key to iterate</span>
-                    <input class="input mono" [ngModel]="enrichment().fanout_field" (ngModelChange)="patchEnrichment({fanout_field: $event})" placeholder="spocs" /></label>
-                  <label class="field"><span class="field-label">Per-call fields per item</span>
-                    <input class="input mono" [ngModel]="enrichFanoutText()" (ngModelChange)="setEnrichFanoutText($event)" placeholder="spoc_name, spoc_phone, spoc_email" /></label>
+              @if (enrichEditor(); as ed) {
+                <div class="kb-form-box" style="display:grid; gap:10px">
+                  <div class="kb-form-head">
+                    <b>{{ ed.isNew ? 'Create webhook enrichment' : 'Edit enrichment · ' + ed.name }}</b>
+                    <button type="button" class="btn-icon" aria-label="Close enrichment editor" (click)="closeEnrichEditor()"><app-icon name="close" [size]="14"></app-icon></button>
+                  </div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Enrichment name</span>
+                      <input class="input" [ngModel]="ed.name" (ngModelChange)="patchEnrichEditor({name: $event})" placeholder="e.g. SAP Supplier Contact Lookup" /></label>
+                    <label class="field"><span class="field-label">Description</span>
+                      <input class="input" [ngModel]="ed.description" (ngModelChange)="patchEnrichEditor({description: $event})" placeholder="What fields this lookup resolves" /></label>
+                  </div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Lookup ID column in sheet</span>
+                      <input class="input mono" [ngModel]="ed.lookup_key" (ngModelChange)="patchEnrichEditor({lookup_key: $event})" placeholder="supplier_id or plant_id" /></label>
+                    <label class="field"><span class="field-label">Enrichment mode</span>
+                      <select class="select" [ngModel]="ed.mode" (ngModelChange)="patchEnrichEditor({mode: $event})">
+                        <option value="single">1:1 Lookup (1 row → 1 enriched call)</option>
+                        <option value="fanout">1:N Fan-out (1 ID → multiple SPOC calls)</option>
+                      </select></label>
+                  </div>
+                  <div class="ra-two">
+                    <label class="field"><span class="field-label">Webhook URL</span>
+                      <input class="input mono" [ngModel]="ed.webhook_url" (ngModelChange)="patchEnrichEditor({webhook_url: $event})" placeholder="https://erp.example.com/api/echo/enrich" /></label>
+                    <label class="field"><span class="field-label">Method &amp; optional auth header</span>
+                      <div style="display:flex; gap:6px">
+                        <select class="select" style="width:92px" [ngModel]="ed.method" (ngModelChange)="patchEnrichEditor({method: $event})">
+                          <option value="POST">POST</option>
+                          <option value="GET">GET</option>
+                        </select>
+                        <input class="input mono" [ngModel]="ed.auth_header" (ngModelChange)="patchEnrichEditor({auth_header: $event})" placeholder="Authorization: Bearer …" />
+                      </div></label>
+                  </div>
+                  <label class="field"><span class="field-label">Enriched common fields (comma-separated)</span>
+                    <input class="input mono" [ngModel]="ed.common_fields" (ngModelChange)="patchEnrichEditor({common_fields: $event})" placeholder="contact_phone, contact_name, email" /></label>
+                  @if (ed.mode === 'fanout') {
+                    <div class="ra-two">
+                      <label class="field"><span class="field-label">Array key to iterate</span>
+                        <input class="input mono" [ngModel]="ed.fanout_field" (ngModelChange)="patchEnrichEditor({fanout_field: $event})" placeholder="spocs" /></label>
+                      <label class="field"><span class="field-label">Per-call SPOC fields</span>
+                        <input class="input mono" [ngModel]="ed.fanout_fields" (ngModelChange)="patchEnrichEditor({fanout_fields: $event})" placeholder="spoc_name, spoc_phone, spoc_email" /></label>
+                    </div>
+                  }
+                  <div class="ra-two" style="align-items:end">
+                    <label class="field"><span class="field-label">Test sample lookup value</span>
+                      <input class="input mono" [ngModel]="ed.sample_lookup_value" (ngModelChange)="patchEnrichEditor({sample_lookup_value: $event})" placeholder="20105" /></label>
+                    <div class="kb-form-foot" style="justify-content:flex-end; margin:0">
+                      <button type="button" class="btn btn-sm" [disabled]="enrichTestBusy()" (click)="runEnrichmentTest(ed)">
+                        {{ enrichTestBusy() ? 'Testing…' : 'Test webhook' }}
+                      </button>
+                      <button type="button" class="btn btn-sm" (click)="closeEnrichEditor()">Cancel</button>
+                      @if (!ed.isNew) {
+                        <button type="button" class="btn btn-sm btn-primary" [disabled]="enrichSaveBusy() || !ed.name.trim() || !ed.lookup_key.trim()" (click)="saveEnrichEditor(false)">Save</button>
+                      }
+                      <button type="button" class="btn btn-sm btn-primary" [disabled]="enrichSaveBusy() || !ed.name.trim() || !ed.lookup_key.trim()" (click)="saveEnrichEditor(true)">
+                        {{ ed.isNew ? 'Create & attach' : 'Save & attach' }}
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div class="set-help">Example: 1 uploaded <code class="mono">plant_id</code> returns common <code class="mono">kam_name</code> + <code class="mono">plant_name</code> plus 4 items under <code class="mono">spocs</code> → Echo schedules 4 outbound calls and consolidates results back under that plant.</div>
               }
 
-              <div class="ra-two" style="align-items:end">
-                <label class="field"><span class="field-label">Test sample ID</span>
-                  <input class="input mono" [ngModel]="enrichment().sample_lookup_value" (ngModelChange)="patchEnrichment({sample_lookup_value: $event})" placeholder="SUP-10482" /></label>
-                <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap">
+              <div class="ad-field-cards" role="list">
+                @for (item of workspaceEnrichments(); track item.id) {
+                  <div class="ad-field-card" role="listitem" style="align-items:flex-start; padding:10px 12px; gap:10px">
+                    <label style="display:flex; align-items:flex-start; gap:10px; flex:1; cursor:pointer; min-width:0">
+                      <input type="checkbox" style="margin-top:3px" [checked]="isEnrichmentSelected(item.id)" (change)="toggleSelectEnrichment(item)" />
+                      <div style="display:grid; gap:4px; min-width:0; flex:1">
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
+                          <b>{{ item.name }}</b>
+                          <span class="tag" [class.ok]="isEnrichmentSelected(item.id)">{{ isEnrichmentSelected(item.id) ? 'Attached' : 'Available' }}</span>
+                          <span class="tag info">{{ item.mode === 'fanout' ? '1:N Fan-out' : '1:1 Lookup' }}</span>
+                          <span class="tag muted mono">lookup: {{ item.lookup_key }}</span>
+                        </div>
+                        @if (item.description) { <small style="color:var(--ink-3)">{{ item.description }}</small> }
+                        <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center">
+                          @for (f of item.common_fields || []; track f) { <span class="tag ok mono" style="font-size:11px">{{ f }}</span> }
+                          @for (f of item.fanout_fields || []; track f) { <span class="tag busy mono" style="font-size:11px">{{ f }}</span> }
+                        </div>
+                      </div>
+                    </label>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; flex:none">
+                      <button type="button" class="btn btn-sm" (click)="addFetchedEnrichFields(item)" title="Tag/add fetched fields on Inputs">Sync fields</button>
+                      <button type="button" class="btn btn-sm" [disabled]="enrichTestBusy()" (click)="runEnrichmentTest(item)">Test</button>
+                      <button type="button" class="btn btn-sm" (click)="openEditEnrichment(item)">Edit</button>
+                      @if (!item.builtin) {
+                        <button type="button" class="btn-icon" aria-label="Delete enrichment" title="Delete enrichment" (click)="deleteEnrichmentItem(item)"><app-icon name="trash" [size]="13"></app-icon></button>
+                      }
+                    </div>
+                  </div>
+                }
+              </div>
+
+              <details class="set-box" style="gap:8px; padding:10px 12px">
+                <summary style="cursor:pointer; font-weight:600; font-size:12.5px">Advanced: Agent-level enrichment override &amp; quick presets</summary>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px">
+                  <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; cursor:pointer">
+                    <input type="checkbox" [ngModel]="enrichment().enabled" (ngModelChange)="patchEnrichment({enabled: !!$event})" />
+                    <span>Enrich thin ID sheets via webhook before calling</span>
+                  </label>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap">
+                    <button type="button" class="btn btn-sm" (click)="applyEnrichPreset('supplier')">Preset: Supplier ID (1:1)</button>
+                    <button type="button" class="btn btn-sm" (click)="applyEnrichPreset('plant')">Preset: Plant ID → KAM + 4 SPOCs (1:N)</button>
+                  </div>
+                </div>
+                <div class="ra-two" style="margin-top:8px">
+                  <label class="field"><span class="field-label">Lookup ID column in sheet</span>
+                    <input class="input mono" [ngModel]="enrichment().lookup_key" (ngModelChange)="patchEnrichment({lookup_key: $event})" placeholder="supplier_id or plant_id" /></label>
+                  <label class="field"><span class="field-label">Enrichment mode</span>
+                    <select class="select" [ngModel]="enrichment().mode" (ngModelChange)="patchEnrichment({mode: $event})">
+                      <option value="single">1:1 Lookup (1 row → 1 enriched call)</option>
+                      <option value="fanout">1:N Fan-out (1 ID → multiple SPOC calls)</option>
+                    </select></label>
+                </div>
+                <div class="ra-two" style="margin-top:8px">
+                  <label class="field"><span class="field-label">Webhook URL</span>
+                    <input class="input mono" [ngModel]="enrichment().webhook_url" (ngModelChange)="patchEnrichment({webhook_url: $event})" placeholder="https://erp.example.com/api/echo/enrich" /></label>
+                  <label class="field"><span class="field-label">Common fields fetched (comma-separated)</span>
+                    <input class="input mono" [ngModel]="enrichCommonText()" (ngModelChange)="setEnrichCommonText($event)" placeholder="phone_number, supplier_name, email" /></label>
+                </div>
+                <div style="display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin-top:8px">
                   <button type="button" class="btn btn-sm" (click)="addFetchedEnrichFields()">+ Add fields to inputs</button>
                   <button type="button" class="btn btn-sm btn-primary" [disabled]="enrichTestBusy()" (click)="runEnrichmentTest()">
-                    {{ enrichTestBusy() ? 'Testing…' : 'Test enrichment' }}
+                    {{ enrichTestBusy() ? 'Testing…' : 'Test override' }}
                   </button>
                 </div>
-              </div>
+              </details>
 
               @if (enrichTestResult(); as er) {
                 <div class="set-box" style="gap:8px; background:var(--surface-2, #f8fafc)">
@@ -600,7 +686,7 @@
         </div>
         <div class="modal-foot">
           <span class="row-sub">
-            {{ inputs().length }} input{{ inputs().length === 1 ? '' : 's' }}@if (enrichment().enabled) { · Enrichment on ({{ enrichment().mode === 'fanout' ? '1:N' : '1:1' }}) }@if (converterModeLabel('input')) { · Converter: {{ converterModeLabel('input') }} }
+            {{ inputs().length }} input{{ inputs().length === 1 ? '' : 's' }}@if (enrichedInputsCount()) { · {{ enrichedInputsCount() }} enriched }@if (activeEnrichments().length) { · {{ activeEnrichments().length }} enrichment{{ activeEnrichments().length === 1 ? '' : 's' }} on }@if (converterModeLabel('input')) { · Converter: {{ converterModeLabel('input') }} }
           </span>
           <button type="button" class="btn btn-primary" (click)="closeNodeModal()">Done</button>
         </div>

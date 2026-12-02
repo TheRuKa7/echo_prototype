@@ -46,10 +46,12 @@ export interface CampaignsSource {
   pause?(id: string): Promise<unknown>;
   /** Every uploaded row with its own state, for the Rows tab. */
   rows?(id: string): Promise<CampaignRows>;
-  /** Every row of the campaign with its call status (the 14-column export). */
-  results(id: string): Promise<Blob>;
+  /** Every row of the campaign with its call status (or view=raw for agent-fetched answers). */
+  results(id: string, view?: 'raw' | 'converted', sheet?: string): Promise<Blob>;
   /** Blank / sample-filled sheet template (.xlsx) for the campaign's agent. */
   template?(id: string): Promise<Blob>;
+  /** Raw agent-fetched outputs alongside output converter result views. */
+  outputPreview?(id: string): Promise<any>;
   open(c: CampaignLine): void;
   newCampaign(): void;
   /** When set, New campaign opens as a modal over the list instead of going to its own page. */
@@ -692,8 +694,62 @@ export class CampaignsListComponent {
         <div class="s-seg cp-tabs" role="tablist" aria-label="Board">
           <button type="button" role="tab" [class.on]="tab() === 'calls'" [attr.aria-selected]="tab() === 'calls'" (click)="tab.set('calls')">Calls</button>
           @if (rowData()?.rows?.length) { <button type="button" role="tab" [class.on]="tab() === 'rows'" [attr.aria-selected]="tab() === 'rows'" (click)="tab.set('rows')">Rows <span class="s-muted">{{ rowData()!.rows.length }}</span></button> }
+          @if (source().outputPreview) { <button type="button" role="tab" [class.on]="tab() === 'output'" [attr.aria-selected]="tab() === 'output'" (click)="openOutputTab(camp.campaign_id)">Output</button> }
         </div>
-        @if (tab() === 'rows' && rowData(); as d) {
+        @if (tab() === 'output') {
+          <div class="s-card s-pad" style="gap:10px">
+            <div class="cp-line" style="justify-content:space-between">
+              <div class="s-seg" role="group" aria-label="Output format mode">
+                <button type="button" [class.on]="outMode() === 'raw'" (click)="outMode.set('raw')">Agent fetched</button>
+                <button type="button" [class.on]="outMode() === 'converted'" (click)="outMode.set('converted'); outSheetIdx.set(0)">Converted output</button>
+              </div>
+              <div class="cp-states">
+                @if (outData()?.converter?.label) {
+                  <span class="s-chip">{{ outMode() === 'raw' ? 'Raw call answers' : outData()!.converter.label }}</span>
+                }
+                <button need="campaigns:export" type="button" class="s-btn" [disabled]="outBusy() || !outData()" (click)="downloadOutputView(camp)">
+                  Download (.xlsx)
+                </button>
+              </div>
+            </div>
+            @if (outBusy()) {
+              <p class="s-empty" role="status">Loading output view…</p>
+            } @else if (outData(); as od) {
+              @if (outMode() === 'converted' && od.converter?.summary) {
+                <p class="s-muted cp-sum">{{ od.converter.summary }}</p>
+              } @else {
+                <p class="s-muted cp-sum">Exact structured answers submitted by the agent per call ({{ od.raw?.total || 0 }} call{{ (od.raw?.total || 0) === 1 ? '' : 's' }}).</p>
+              }
+              @if (outMode() === 'converted' && (od.converted?.sheets?.length || 0) > 1) {
+                <div class="cp-states" role="tablist" aria-label="Converted sheets">
+                  @for (sh of od.converted.sheets; track sh.name; let si = $index) {
+                    <button type="button" class="s-chip" [class.cp-on]="outSheetIdx() === si" (click)="outSheetIdx.set(si)">
+                      <b>{{ sh.rows?.length || 0 }}</b> {{ sh.name }}
+                    </button>
+                  }
+                </div>
+              }
+              @if (activeOutSheet(); as sheet) {
+                <div class="s-scroll" style="max-height:420px">
+                  <table class="cp-t">
+                    <thead>
+                      <tr>@for (col of sheet.columns; track col) { <th>{{ col }}</th> }</tr>
+                    </thead>
+                    <tbody>
+                      @for (r of sheet.rows.slice(0, 100); track $index) {
+                        <tr>@for (col of sheet.columns; track col) { <td class="cut" [title]="r[col] ?? ''">{{ r[col] !== '' && r[col] != null ? r[col] : '—' }}</td> }</tr>
+                      } @empty {
+                        <tr><td [attr.colspan]="sheet.columns.length || 1" class="s-muted">No rows in this output view yet.</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
+            } @else {
+              <p class="s-empty">Could not load campaign output preview.</p>
+            }
+          </div>
+        } @else if (tab() === 'rows' && rowData(); as d) {
           <div class="s-card s-pad">
             <div class="cp-states" role="group" aria-label="Filter by row state">
               <button type="button" class="s-chip" [class.cp-on]="!rowState()" (click)="rowState.set(''); rowPage.set(0)"><b>{{ d.rows.length }}</b> All</button>
@@ -767,7 +823,20 @@ export class CampaignPageComponent {
   protected readonly error = signal('');
   protected readonly note = signal('');
   protected readonly askStop = signal(false);
-  protected readonly tab = signal<'calls' | 'rows'>('calls');
+  protected readonly tab = signal<'calls' | 'rows' | 'output'>('calls');
+  protected readonly outData = signal<any | null>(null);
+  protected readonly outBusy = signal(false);
+  protected readonly outMode = signal<'raw' | 'converted'>('raw');
+  protected readonly outSheetIdx = signal(0);
+  protected readonly activeOutSheet = computed(() => {
+    const d = this.outData();
+    if (!d) return null;
+    if (this.outMode() === 'raw') {
+      return { name: 'Agent fetched outputs', columns: d.raw?.columns || [], rows: d.raw?.rows || [] };
+    }
+    const sheets = d.converted?.sheets || [];
+    return sheets[this.outSheetIdx()] || sheets[0] || { name: 'Converted output', columns: d.converted?.columns || [], rows: d.converted?.rows || [] };
+  });
   protected readonly rowData = signal<CampaignRows | null>(null);
   protected readonly rowState = signal('');
   protected readonly fAbout = signal('');
@@ -809,6 +878,24 @@ export class CampaignPageComponent {
   private async load(id: string): Promise<void> {
     try { this.c.set(await this.source().get(id)); } catch { this.error.set('Could not load this campaign.'); }
     try { this.rowData.set((await this.source().rows?.(id)) ?? null); } catch { this.rowData.set(null); }
+    this.outData.set(null);
+    void this.loadOutputPreview(id);
+  }
+  protected async loadOutputPreview(id: string): Promise<void> {
+    if (!this.source().outputPreview) return;
+    this.outBusy.set(true);
+    try { this.outData.set(await this.source().outputPreview!(id)); } catch { this.outData.set(null); }
+    finally { this.outBusy.set(false); }
+  }
+  protected openOutputTab(id: string): void {
+    this.tab.set('output');
+    if (!this.outData() && !this.outBusy()) void this.loadOutputPreview(id);
+  }
+  protected async downloadOutputView(camp: CampaignLine): Promise<void> {
+    const base = camp.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_');
+    const mode = this.outMode();
+    const sheet = mode === 'converted' ? this.activeOutSheet()?.name : undefined;
+    save(await this.source().results(camp.campaign_id, mode, sheet), `${base}_${mode}_results.xlsx`);
   }
   protected color(s: string): string { return STATUS_COLOR[s] || '#a8a29e'; }
   protected back(): void { this.router.navigate([this.source().listPath]); }
