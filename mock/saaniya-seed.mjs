@@ -187,7 +187,7 @@ const SAANIYA_ENRICHMENT = {
   webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
   method: 'POST',
   auth_header: '',
-  common_fields: ['contact_phone', 'contact_name', 'supplier_name', 'email'],
+  common_fields: ['contact_phone', 'contact_name', 'email'],
   fanout_field: 'spocs',
   fanout_fields: [],
   sample_lookup_value: '20105',

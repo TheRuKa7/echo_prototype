@@ -292,14 +292,14 @@ function enrichmentsForOrg(org = 'org_moglix') {
         org_id: org,
         builtin: true,
         name: 'Supplier Contact Lookup (1:1)',
-        description: 'Look up contact phone, contact person, supplier name, and email from supplier_id.',
+        description: 'Look up contact phone, contact name, and email from supplier_id.',
         enabled: true,
         mode: 'single',
         lookup_key: 'supplier_id',
         webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
         method: 'POST',
         auth_header: '',
-        common_fields: ['contact_phone', 'contact_name', 'supplier_name', 'email'],
+        common_fields: ['contact_phone', 'contact_name', 'email'],
         fanout_field: 'spocs',
         fanout_fields: [],
         sample_lookup_value: '20105',
@@ -1004,15 +1004,43 @@ function enrichPhoneForLookup(val) {
   return `98111${tail}`;
 }
 function skipReasonForRow(a, ctx) {
-  if (!planOf(a).acceptance_only) return null;
-  const itemStatus = String(ctx?.PO_Item_Status_Value || '').trim().toUpperCase();
-  const portalStatus = String(ctx?.Supp_portal_status || '').trim().toLowerCase();
-  if (COMPLETED_OMT_ITEM_STATUSES.has(itemStatus)) {
-    return `Filtered out: completed/closed PO (${itemStatus})`;
+  const plan = planOf(a);
+  if (plan.acceptance_only) {
+    const itemStatus = String(ctx?.PO_Item_Status_Value || '').trim().toUpperCase();
+    const portalStatus = String(ctx?.Supp_portal_status || '').trim().toLowerCase();
+    if (COMPLETED_OMT_ITEM_STATUSES.has(itemStatus)) {
+      return `Filtered out: completed/closed PO (${itemStatus})`;
+    }
+    const isAcceptance = portalStatus === 'no action' || portalStatus === 'pending' || portalStatus === '' || itemStatus === 'ACCEPTANCE_PENDING';
+    if (!isAcceptance) {
+      return `Filtered out: not an acceptance call (Supp_portal_status=${ctx?.Supp_portal_status || 'N/A'}, PO_Item_Status_Value=${ctx?.PO_Item_Status_Value || 'N/A'})`;
+    }
   }
-  const isAcceptance = portalStatus === 'no action' || portalStatus === 'pending' || portalStatus === '' || itemStatus === 'ACCEPTANCE_PENDING';
-  if (!isAcceptance) {
-    return `Filtered out: not an acceptance call (Supp_portal_status=${ctx?.Supp_portal_status || 'N/A'}, PO_Item_Status_Value=${ctx?.PO_Item_Status_Value || 'N/A'})`;
+  for (const rule of plan.skip || []) {
+    const op = String(rule?.op || rule?.operator || '').toLowerCase();
+    if (!op || op === 'not_acceptance' || !rule?.column) continue;
+    const raw = String(ctx?.[rule.column] ?? '').trim();
+    const rawLow = raw.toLowerCase();
+    if (op === 'is') {
+      const val = String(rule.value ?? '').trim();
+      const valLow = val.toLowerCase();
+      if (rawLow === valLow || (valLow === '0' && raw !== '' && Number(raw) === 0)) {
+        return rule.reason || `Filtered out: ${rule.column} is ${raw}`;
+      }
+    } else if (op === 'in') {
+      const vals = (Array.isArray(rule.values) ? rule.values : String(rule.value ?? '').split(','))
+        .map((x) => String(x).trim().toLowerCase())
+        .filter((x) => x !== '');
+      if (vals.includes(rawLow)) {
+        return rule.reason || `Filtered out: ${rule.column} (${raw})`;
+      }
+    } else if (op === 'not_in') {
+      const vals = (Array.isArray(rule.values) ? rule.values : String(rule.value ?? '').split(','))
+        .map((x) => String(x).trim().toLowerCase());
+      if (!vals.includes(rawLow)) {
+        return rule.reason || `Filtered out: ${rule.column} (${raw})`;
+      }
+    }
   }
   return null;
 }

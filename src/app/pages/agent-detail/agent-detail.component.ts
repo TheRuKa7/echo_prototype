@@ -636,7 +636,8 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     (this.rules().tool_functions?.length || 0) +
     (this.rules().code_tools?.length || 0) +
     (this.rules().mcps?.length || 0) +
-    (this.rules().lookups?.length || 0),
+    (this.rules().lookups?.length || 0) +
+    this.activeEnrichments().length,
   );
   webhookEventsCount = computed(() => (this.rules().webhook?.events || []).length);
   agentPiiSummary = computed(() => {
@@ -886,7 +887,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
 
   // ── Sheet auto-detection, pre-call webhook enrichment & I/O converters ─────
-  inputsTab = signal<'fields' | 'enrichment' | 'converter'>('fields');
+  inputsTab = signal<'fields' | 'converter'>('fields');
   outputsTab = signal<'fields' | 'converter'>('fields');
   sheetInferBusy = signal(false);
   sheetInferMsg = signal('');
@@ -921,11 +922,10 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     { key: 'saaniya_call_results_to_omt_aq_bb', label: 'Saaniya OMT Acceptance: 42 OMT Cols + 9 Outcome Columns' },
   ];
 
-  setInputsTab(t: 'fields' | 'enrichment' | 'converter'): void {
+  setInputsTab(t: 'fields' | 'converter'): void {
     this.inputsTab.set(t);
     this.sheetInferMsg.set('');
     if (t !== 'converter') this.convTestResult.set(null);
-    if (t !== 'enrichment') this.enrichTestResult.set(null);
   }
   setOutputsTab(t: 'fields' | 'converter'): void {
     this.outputsTab.set(t);
@@ -1032,7 +1032,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     if (!k) return null;
     const varObj = this.inputs().find((v: any) => v.key === k);
     const active = this.activeEnrichments();
-    const enabled = active.length > 0 || !!this.enrichment()?.enabled;
+    if (!active.length) return null;
     for (const enr of active) {
       if (enr.mode === 'fanout' && (enr.fanout_fields || []).includes(k)) {
         const name = enr.name || enr.lookup_key || 'Webhook';
@@ -1053,17 +1053,86 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     if (varObj?.source === 'lookup') {
       return { kind: 'lookup', label: 'Lookup ID', via: 'Webhook', title: 'Marked as enrichment lookup ID' };
     }
-    if (enabled) {
-      return { kind: 'sheet', label: 'Sheet', via: 'Upload', title: 'Read directly from uploaded campaign spreadsheet' };
-    }
-    return null;
+    return { kind: 'sheet', label: 'Sheet', via: 'Upload', title: 'Read directly from uploaded campaign spreadsheet' };
   }
-  enrichedInputsCount = computed(() =>
-    this.inputs().filter((v: any) => {
-      const b = this.enrichmentBadgeFor(v.key);
-      return b && (b.kind === 'enriched' || b.kind === 'enriched_fanout');
-    }).length,
-  );
+  private inferFieldType(key: string): 'phone' | 'email' | 'date' | 'string' {
+    const k = String(key || '').toLowerCase();
+    if (/phone|mobile|tel/.test(k)) return 'phone';
+    if (/email|mail/.test(k)) return 'email';
+    if (/date|eta|cdd|schedule/.test(k)) return 'date';
+    return 'string';
+  }
+  enrichingInputs = computed(() => {
+    const active = this.activeEnrichments();
+    if (!active.length) return [] as Array<{ index: number; field: any; via: string }>;
+    const lookupVia = new Map<string, string>();
+    for (const enr of active) {
+      const lk = String(enr.lookup_key || '').trim();
+      if (lk && !lookupVia.has(lk)) lookupVia.set(lk, enr.name || lk);
+    }
+    const out: Array<{ index: number; field: any; via: string }> = [];
+    this.inputs().forEach((field: any, index: number) => {
+      const via = lookupVia.get(String(field.key || '').trim());
+      if (via || field.source === 'lookup') {
+        out.push({ index, field, via: via || active[0]?.name || 'Input Enrichment' });
+      }
+    });
+    return out;
+  });
+  disabledEnrichedFields = computed(() => {
+    const active = this.activeEnrichments();
+    if (!active.length) return [] as Array<{ key: string; type: string; mode: 'single' | 'fanout'; via: string; title: string }>;
+    const lookupKeys = new Set(active.map((e: any) => String(e.lookup_key || '').trim()).filter(Boolean));
+    const map = new Map<string, { key: string; type: string; mode: 'single' | 'fanout'; via: string; title: string }>();
+    for (const enr of active) {
+      const via = enr.name || enr.lookup_key || 'Webhook';
+      for (const k of enr.common_fields || []) {
+        const key = String(k || '').trim();
+        if (!key || lookupKeys.has(key) || map.has(key)) continue;
+        map.set(key, {
+          key,
+          type: this.inferFieldType(key),
+          mode: 'single',
+          via,
+          title: `Auto-fetched via "${via}" (${enr.lookup_key})`,
+        });
+      }
+      if (enr.mode === 'fanout') {
+        for (const k of enr.fanout_fields || []) {
+          const key = String(k || '').trim();
+          if (!key || lookupKeys.has(key) || map.has(key)) continue;
+          map.set(key, {
+            key,
+            type: this.inferFieldType(key),
+            mode: 'fanout',
+            via,
+            title: `Auto-fetched 1:N fan-out via "${via}" (${enr.lookup_key})`,
+          });
+        }
+      }
+    }
+    for (const v of this.inputs()) {
+      const key = String(v.key || '').trim();
+      if (v.source === 'enriched' && key && !lookupKeys.has(key) && !map.has(key)) {
+        map.set(key, {
+          key,
+          type: v.type || this.inferFieldType(key),
+          mode: 'single',
+          via: active[0]?.name || 'Webhook',
+          title: 'Auto-fetched enriched field (read-only)',
+        });
+      }
+    }
+    return Array.from(map.values());
+  });
+  sheetInputs = computed(() => {
+    const all = this.inputs().map((field: any, index: number) => ({ index, field }));
+    if (!this.activeEnrichments().length) return all;
+    const lookupIndices = new Set(this.enrichingInputs().map((r) => r.index));
+    const enrichedKeys = new Set(this.disabledEnrichedFields().map((f) => f.key));
+    return all.filter((r) => !lookupIndices.has(r.index) && !(r.field.source === 'enriched' && enrichedKeys.has(r.field.key)));
+  });
+  enrichedInputsCount = computed(() => this.disabledEnrichedFields().length);
   isEnrichmentSelected(id: string): boolean {
     return this.selectedEnrichmentIds().includes(id);
   }
@@ -1098,6 +1167,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.say(exists ? `Detached ${item.name}` : `Attached ${item.name}`);
   }
   openCreateEnrichment(): void {
+    this.toolAddMenu.set(false);
     this.enrichEditor.set({
       isNew: true,
       id: '',
