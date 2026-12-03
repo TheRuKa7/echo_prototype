@@ -107,15 +107,15 @@ type SyncState = { label: string; cls: string; title: string };
                       <div class="row-menu-list floating" role="menu" [style.top.px]="menuPos().top" [style.left.px]="menuPos().left">
                         <button type="button" role="menuitem" (click)="open(a.key)"><app-icon name="fileText" [size]="13"></app-icon> Open</button>
                         <button type="button" role="menuitem" (click)="testCall(a.key)"><app-icon name="phone" [size]="13"></app-icon> Test call</button>
-                        <button type="button" role="menuitem" (click)="startClone(a)"><app-icon name="copy" [size]="13"></app-icon> Clone</button>
+                        <button need="agents:create" type="button" role="menuitem" (click)="startClone(a)"><app-icon name="copy" [size]="13"></app-icon> Clone</button>
                         @if (a.synced_platform) {
-                          <button type="button" role="menuitem" (click)="syncNow(a)" [disabled]="syncing() === a.key"><app-icon name="refresh" [size]="13"></app-icon> Send to {{ platformLabel(a.synced_platform) }} now</button>
+                          <button need="agents:edit" type="button" role="menuitem" (click)="syncNow(a)" [disabled]="syncing() === a.key"><app-icon name="refresh" [size]="13"></app-icon> Send to {{ platformLabel(a.synced_platform) }} now</button>
                         }
                         <hr />
                         @if (archived()) {
-                          <button type="button" role="menuitem" (click)="restore(a)"><app-icon name="archive" [size]="13"></app-icon> Restore</button>
+                          <button need="agents:edit" type="button" role="menuitem" (click)="restore(a)"><app-icon name="archive" [size]="13"></app-icon> Restore</button>
                         } @else {
-                          <button type="button" role="menuitem" (click)="askDelete(a)"><app-icon name="archive" [size]="13"></app-icon> Archive</button>
+                          <button need="agents:delete" type="button" role="menuitem" (click)="askDelete(a)"><app-icon name="archive" [size]="13"></app-icon> Archive</button>
                         }
                       </div>
                     }
@@ -262,6 +262,11 @@ export class AgentsComponent implements OnInit {
   }
 
   @HostListener('document:click') closeMenu(): void { this.menuFor.set(null); }
+  @HostListener('document:keydown.escape')
+  onEscape(): void {
+    if (this.menuFor()) { this.menuFor.set(null); return; }
+    if (this.creating()) this.creating.set(false);
+  }
   /** The menu is placed on the page, not inside the scrolling table, so it is never cut off; scrolling closes it. */
   @HostListener('window:resize') @HostListener('document:wheel') @HostListener('document:touchmove') onMove(): void { if (this.menuFor()) this.menuFor.set(null); }
   menuPos = signal({ top: 0, left: 0 });

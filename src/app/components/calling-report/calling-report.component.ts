@@ -243,7 +243,7 @@ const COLORS = {
                 <app-hint text="Clear wins (Positive outcomes ÷ Answered). The Success step in the funnel below is broader and also counts Partial answers and Callbacks."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ pct(tm.wall.goal_positive_rate) }}</div>
-              <div class="cr-kpi-sub">Part {{ pct(tm.wall.goal_partial_rate) }} · CB {{ pct(tm.wall.goal_callback_rate) }} · Neg {{ pct(tm.wall.goal_negative_rate) }}</div>
+              <div class="cr-kpi-sub">Partial {{ pct(tm.wall.goal_partial_rate) }} · Callback {{ pct(tm.wall.goal_callback_rate) }} · Negative {{ pct(tm.wall.goal_negative_rate) }}</div>
             </div>
             <div class="cr-kpi">
               <div class="cr-kpi-top">
@@ -901,15 +901,14 @@ export class CallingReportComponent {
           lines: ['silent', 'system_issue'].map(L) },
       ]),
       mk('answered', 'Answered', h.answered, this.pct(h.answered_share), `${this.pct(h.answered_share)} of picked up${d('answered_share')}`, [
-        { key: 'not_successful', label: 'Not successful', color: COLORS.not_successful, count: L('not_successful').count, share: L('not_successful').share,
-          lines: [{ ...L('not_given_time'), shortLabel: 'Not given time' }, { ...L('left'), shortLabel: 'Left early' }, L('wrong_number')] },
+        { key: 'not_successful', label: 'Not successful', color: COLORS.not_successful, count: L('not_successful').count + L('negative').count, share: L('not_successful').share != null || L('negative').share != null ? (L('not_successful').share ?? 0) + (L('negative').share ?? 0) : null,
+          lines: [{ ...L('negative'), label: 'Declined / Negative' }, { ...L('not_given_time'), shortLabel: 'Not given time' }, { ...L('left'), shortLabel: 'Left early' }, L('wrong_number')] },
       ]),
-      mk('success', 'Success', h.success, this.pct(h.success_rate), `${this.pct(h.success_rate)} success rate${d('success_rate')}`, [
+      mk('success', 'Success', h.success, this.pct(h.success_rate), `${this.pct(h.success_rate)} usable outcomes${d('success_rate')}`, [
         { key: 'success', label: 'Success breakdown', color: COLORS.success, count: h.success, share: h.success_rate,
           lines: [
             { ...L('accepted'), label: 'Positive' },
             L('partial'),
-            L('negative'),
             { ...L('follow_up'), label: 'Follow-up required', shortLabel: 'Follow-up req.' },
             { ...L('callback'), label: 'Callback requested', shortLabel: 'Callback req.' },
           ] },
@@ -933,7 +932,7 @@ export class CallingReportComponent {
   /** The dot colour of a row's status in the call log: the colour of its group in the bar. */
   protected colorOf(c: ReportCallRow): string {
     const s = c.call_status, r = c.status_reason || '';
-    if (s === 'Answered') return r.startsWith('Success') ? COLORS.success : COLORS.not_successful;
+    if (s === 'Answered') return r.startsWith('Success') && r !== 'Success: Negative' ? COLORS.success : COLORS.not_successful;
     if (s === 'No reply' || s === 'System issue') return COLORS.no_conversation;
     if (s === 'Not picked' || s === 'DND' || s === 'Voicemail') return COLORS.not_picked_up;
     if (s === 'In progress') return COLORS.in_progress;

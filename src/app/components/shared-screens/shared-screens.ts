@@ -411,7 +411,7 @@ export class PreviewBlockedComponent {
             <thead>
               <tr>
                 <th>Campaign</th><th>Agent</th><th>Status</th>
-                <th class="num" title="Answered / Planned">Progress</th>
+                <th class="num" title="Called / Planned">Called</th>
                 <th class="num" title="Success rate (count)">Success</th>
                 <th>Started</th><th></th>
               </tr>
@@ -419,13 +419,13 @@ export class PreviewBlockedComponent {
             <tbody>
               @for (c of filteredRows(); track c.campaign_id) {
                 <tr class="click" (click)="source().open(c)" tabindex="0" (keydown.enter)="source().open(c)" (keydown.space)="$event.preventDefault(); source().open(c)">
-                  <td class="cut cl-c-name" [title]="c.campaign"><b>{{ c.campaign }}</b></td>
+                  <td class="cut cl-c-name" [title]="c.campaign"><b>{{ cleanTitle(c.campaign) }}</b></td>
                   <td class="cut-sm cl-c-ag" [title]="c.agent">
                     <span class="cl-ag-d">{{ c.agent }}</span>
-                    <span class="cl-mob-sub">{{ c.agent }} · {{ c.answered }}/{{ c.planned }} · {{ pct(c.success_rate) }}</span>
+                    <span class="cl-mob-sub">{{ c.agent }} · {{ c.planned - c.not_finished }}/{{ c.planned }} called · {{ pct(c.success_rate) }}</span>
                   </td>
                   <td class="cl-c-stat"><span class="s-chip" [style.--c]="color(c.status)"><i></i>{{ c.status }}</span></td>
-                  <td class="num cl-hide-m" [title]="'Uploaded ' + c.uploaded + ' · Planned ' + c.planned + ' · Picked up ' + c.picked_up + ' · Answered ' + c.answered">{{ c.answered }}/{{ c.planned }}</td>
+                  <td class="num cl-hide-m" [title]="'Uploaded ' + c.uploaded + ' · Planned ' + c.planned + ' · Called ' + (c.planned - c.not_finished) + ' · Answered ' + c.answered">{{ c.planned - c.not_finished }}/{{ c.planned }}</td>
                   <td class="num cl-hide-m"><b>{{ pct(c.success_rate) }}</b> <small class="cl-cnt">({{ c.success }})</small></td>
                   <td class="cl-hide-m">{{ when(c.started_at || c.created_at) }}</td>
                   <td class="cl-c-acts"><div class="s-actions">
@@ -530,6 +530,11 @@ export class CampaignsListComponent {
     if (this.startOpen()) this.router.navigateByUrl(this.source().listPath);
   }
   protected color(s: string): string { return STATUS_COLOR[s] || '#a8a29e'; }
+  protected cleanTitle(s: string): string { return String(s || '').replace(/_[0-9a-f]{20,}$/i, '').trim(); }
+  protected humanCol(c: string): string {
+    const ac = new Set(['po', 'id', 'sku', 'gst', 'gstin', 'eta', 'otp', 'url', 'dnd', 'api', 'uom', 'msn', 'spo', 'rfq', 'kyc', 'cdd', 'qc', 'sr']);
+    return String(c || '').replace(/_/g, ' ').trim().split(/\s+/).filter(Boolean).map((w, i) => ac.has(w.toLowerCase()) ? w.toUpperCase() : (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w.toLowerCase())).join(' ');
+  }
   protected reset(): void { this.page.set(0); }
   protected go(step: number): void { this.page.set(Math.max(0, this.page() + step)); }
   protected setQ(v: string): void { this.q.set(v); if (this.typing) clearTimeout(this.typing); this.typing = setTimeout(() => { this.page.set(0); this.load(); }, 300); }
@@ -592,7 +597,7 @@ export class CampaignsListComponent {
       @if (c(); as camp) {
         <div class="s-head">
           <div>
-            <h1 class="s-title">{{ camp.campaign }} <span class="s-chip" [style.--c]="color(camp.status)"><i></i>{{ camp.status }}</span></h1>
+            <h1 class="s-title">{{ cleanTitle(camp.campaign) }} <span class="s-chip" [style.--c]="color(camp.status)"><i></i>{{ camp.status }}</span></h1>
             <p class="s-sub">{{ camp.agent }} · {{ camp.uploaded_by || '—' }} · {{ when(camp.created_at) }} · {{ camp.uploaded }} rows</p>
           </div>
           <span class="s-grow"></span>
@@ -708,12 +713,12 @@ export class CampaignsListComponent {
           <div class="s-card s-pad" style="gap:10px">
             <div class="cp-line" style="justify-content:space-between">
               <div class="s-seg" role="group" aria-label="Output format mode">
-                <button type="button" [class.on]="outMode() === 'raw'" (click)="outMode.set('raw')">Raw call answers</button>
-                <button type="button" [class.on]="outMode() === 'converted'" (click)="outMode.set('converted'); outSheetIdx.set(0)">Converted workbook</button>
+                <button type="button" [class.on]="outMode() === 'raw'" (click)="outMode.set('raw')">All captured fields</button>
+                <button type="button" [class.on]="outMode() === 'converted'" (click)="outMode.set('converted'); outSheetIdx.set(0)">Formatted report</button>
               </div>
               <div class="cp-states">
                 @if (outData()?.converter?.label) {
-                  <span class="s-chip">{{ outMode() === 'raw' ? 'Raw call answers' : outData()!.converter.label }}</span>
+                  <span class="s-chip">{{ outMode() === 'raw' ? 'All captured fields' : outData()!.converter.label }}</span>
                 }
                 <button need="campaigns:export" type="button" class="s-btn" [disabled]="outBusy() || !outData()" (click)="downloadOutputView(camp)">
                   {{ outMode() === 'converted' && (outData()?.converted?.sheets?.length || 0) > 1 ? 'Download sheet (.xlsx)' : 'Download (.xlsx)' }}
@@ -744,7 +749,7 @@ export class CampaignsListComponent {
                 <div class="s-scroll" style="max-height:420px">
                   <table class="cp-t">
                     <thead>
-                      <tr>@for (col of sheet.columns; track col) { <th>{{ col }}</th> }</tr>
+                      <tr>@for (col of sheet.columns; track col) { <th>{{ humanCol(col) }}</th> }</tr>
                     </thead>
                     <tbody>
                       @for (r of sheet.rows.slice(0, 100); track $index) {
@@ -876,8 +881,8 @@ export class CampaignPageComponent {
   protected readonly rowSum = computed(() => this.rowStateList().map((s) => `${s.count} ${s.label.toLowerCase()}`).join(' + '));
   protected answerText(r: CampaignRow): string { const a = r.answer || {}; return Object.entries(a).filter(([k, v]) => k !== 'row' && v !== '' && v != null).slice(0, 3).map(([, v]) => String(v).replace(/_/g, ' ')).join(' · ') || '—'; }
   protected canOpenRow(r: CampaignRow): boolean { return !!(r.primary_id && (r.state === 'answered' || r.state === 'partly' || r.saved_second != null)); }
-  protected openRow(c: CampaignLine, r: CampaignRow): void { if (this.canOpenRow(r)) this.router.navigate(['/calls', `${c.campaign_id}:${r.primary_id}`]); }
-  protected openContributorCall(callId: string | null): void { if (callId) this.router.navigate(['/calls', callId]); }
+  protected openRow(c: CampaignLine, r: CampaignRow): void { if (this.canOpenRow(r)) this.router.navigate(['/calls', `${c.campaign_id}:${r.primary_id}`], { queryParams: { from: 'campaign', cid: c.campaign_id } }); }
+  protected openContributorCall(callId: string | null): void { if (callId) this.router.navigate(['/calls', callId], { queryParams: { from: 'campaign', cid: this.c()?.campaign_id || '' } }); }
   protected fmtNum(n: number): string { return Number(n || 0).toLocaleString('en-US'); }
   protected opLabel(op: string): string { return ({ gte: '≥', gt: '>', lte: '≤', lt: '<', equals: '=' } as Record<string, string>)[op] || op; }
   protected readonly when = when;
@@ -915,6 +920,11 @@ export class CampaignPageComponent {
     save(await this.source().results(camp.campaign_id, mode, sheet), `${base}_${mode}${sheetSlug}_results.xlsx`);
   }
   protected color(s: string): string { return STATUS_COLOR[s] || '#a8a29e'; }
+  protected cleanTitle(s: string): string { return String(s || '').replace(/_[0-9a-f]{20,}$/i, '').trim(); }
+  protected humanCol(c: string): string {
+    const ac = new Set(['po', 'id', 'sku', 'gst', 'gstin', 'eta', 'otp', 'url', 'dnd', 'api', 'uom', 'msn', 'spo', 'rfq', 'kyc', 'cdd', 'qc', 'sr']);
+    return String(c || '').replace(/_/g, ' ').trim().split(/\s+/).filter(Boolean).map((w, i) => ac.has(w.toLowerCase()) ? w.toUpperCase() : (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w.toLowerCase())).join(' ');
+  }
   protected back(): void { this.router.navigate([this.source().listPath]); }
   protected async results(c: CampaignLine): Promise<void> { save(await this.source().results(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_results.xlsx`); }
   protected async downloadTemplate(c: CampaignLine): Promise<void> {
@@ -959,7 +969,7 @@ function remember(key: string, v: string): void { try { localStorage.setItem('ec
 const DAY = 864e5;
 /** The tabs: All holds the three lists a person acts on; With the agent and Closed sit apart. */
 const AN_TABS = [
-  { key: 'all', lane: 'you', group: 'all', label: 'All' },
+  { key: 'all', lane: 'you', group: 'all', label: 'Needs your action' },
   { key: 'follow_up', lane: 'you', group: 'follow_up', label: 'Follow up required' },
   { key: 'manual', lane: 'you', group: 'manual', label: 'Manual callback' },
   { key: 'fix_data', lane: 'you', group: 'fix_data', label: 'Fix the data' },
@@ -986,7 +996,7 @@ const AN_TABS = [
     .an-bar select, .an-bar input { min-width: 0; min-height: 30px; font-size: 12px; }
     .an-bar input[type=search] { flex: 0 1 230px; }
     .an-list { display: grid; overflow-x: auto; }
-    .an-h, .an-r { display: grid; grid-template-columns: 20px minmax(135px, .85fr) minmax(240px, 2.2fr) minmax(96px, .55fr) auto; gap: 10px; align-items: center; padding: 8px 12px; }
+    .an-h, .an-r { display: grid; grid-template-columns: 20px minmax(135px, .85fr) minmax(240px, 2.2fr) minmax(96px, .55fr) 210px; gap: 10px; align-items: center; padding: 8px 12px; }
     .an-list.agent .an-h, .an-list.agent .an-r { grid-template-columns: minmax(135px, .9fr) minmax(230px, 2.2fr) minmax(90px, .55fr) 115px 96px; }
     .an-list.done .an-h, .an-list.done .an-r { grid-template-columns: minmax(135px, .9fr) minmax(230px, 2.2fr) 90px minmax(105px, .65fr) 82px; }
     .an-h { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--s-muted); border-bottom: 1px solid var(--s-line); padding-top: 7px; padding-bottom: 7px; font-weight: 600; }
@@ -1060,14 +1070,14 @@ const AN_TABS = [
       <div class="an-bar">
         <input type="search" [value]="q()" (input)="setQ($any($event.target).value)" placeholder="Search supplier or phone" aria-label="Search">
         @if (kindsHere().length > 1) { <select (change)="kind.set($any($event.target).value)" aria-label="Type"><option value="all" [selected]="kind() === 'all'">All types</option>@for (k of kindsHere(); track k.key) { <option [value]="k.key" [selected]="kind() === k.key">{{ k.label }} ({{ k.count }})</option> }</select> }
-        <select (change)="setOwner($any($event.target).value)" aria-label="Uploaded by"><option value="all" [selected]="owner() === 'all'">Uploaded by anyone</option><option value="mine" [selected]="owner() === 'mine'">Uploaded by me</option>@for (o of owners(); track o) { <option [value]="o" [selected]="o === owner()">{{ o }}</option> }</select>
+        <select (change)="setOwner($any($event.target).value)" aria-label="Owner"><option value="all" [selected]="owner() === 'all'">Any owner</option><option value="mine" [selected]="owner() === 'mine'">Assigned to me</option>@for (o of owners(); track o) { <option [value]="o" [selected]="o === owner()">{{ o }}</option> }</select>
         @if (kind() !== 'all' || owner() !== 'all' || q()) { <button type="button" class="an-clear" (click)="clearFilters()">Clear</button> }
       </div>
       @if (msg()) { <span class="an-ok" role="status">{{ msg() }}</span> }
       @if (sel().length) {
         <div class="an-bulk"><b>{{ sel().length }} selected</b>
           <button need="actions:edit" type="button" class="an-b ok" (click)="bulk('done')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Mark done</button>
-          <button need="actions:edit" type="button" class="an-b no" (click)="bulk('dismiss')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Reject</button>
+          <button need="actions:edit" type="button" class="an-b no" (click)="bulk('dismiss')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Dismiss</button>
           <span class="s-grow"></span><button type="button" class="s-btn" (click)="sel.set([])">Clear</button>
         </div>
       }
@@ -1089,7 +1099,7 @@ const AN_TABS = [
               </div>
               <div class="an-ic" (click)="$event.stopPropagation()">
                 <button need="actions:edit" type="button" class="an-b ok" (click)="act(r, 'done')" [attr.aria-label]="'Mark done: ' + r.caller"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Done</button>
-                <button need="actions:edit" type="button" class="an-b no" (click)="act(r, 'dismiss')" [attr.aria-label]="'Reject: ' + r.caller" title="Reject: this will not be done"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Reject</button>
+                <button need="actions:edit" type="button" class="an-b no" (click)="act(r, 'dismiss')" [attr.aria-label]="'Dismiss: ' + r.caller" title="Dismiss: no action needed"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>Dismiss</button>
                 @if (canOpenActionCall(r)) { <button type="button" class="an-b" (click)="source().openCall(r)" [attr.aria-label]="'Open the call with ' + r.caller" title="Open call"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 3h4v4M13 3L7 9M11 9.5V13H3V5h3.5"/></svg>Open</button> }
               </div>
             </div>

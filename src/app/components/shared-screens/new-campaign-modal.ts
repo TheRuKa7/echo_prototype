@@ -22,6 +22,8 @@ export interface WizardConversionPreview {
 export interface WizardCheck {
   file: string; rows: number; will_dial: number; bad: WizardBadRow[]; tests: number; missing: string[];
   skipped?: number; skipped_rows?: any[]; conversion?: WizardConversionPreview | null;
+  estimated_minutes?: number; estimated_credits?: number;
+  wallet?: { balance: number; minutes_remaining: number; low: boolean; low_minutes_at?: number };
   matched?: string[]; calls?: number; columns?: { key: string; label: string }[]; sheet_rows?: { row: number; is_dummy?: boolean; cells: Record<string, string> }[]; countries?: { code: string; name: string; rows: number }[];
 }
 export interface WizardCountry { code: string; name: string; tz_label: string; law?: string }
@@ -103,7 +105,7 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
     .nm-btn.primary:hover:not(:disabled) { background: var(--ds-accent-hover, var(--m-accent)); filter: brightness(1.06); }
     .nm-btn:focus-visible, .nm-slot:focus-visible, .nm-seg button:focus-visible, .nm-x:focus-visible { outline: 2px solid var(--ds-focus, var(--m-accent)); outline-offset: 2px; }
     select, input[type=date] { min-height: 36px; padding: 0 10px; border: 1px solid var(--ds-border-input, var(--m-line)); border-radius: var(--m-r); background-color: var(--ds-input-bg, var(--m-bg)); color: var(--m-text); font: inherit; font-size: 13px; max-width: 100%; }
-    select { width: 100%; }
+    select { width: 100%; appearance: none; -webkit-appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
     .nm-ico { flex: none; display: inline-grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--ds-border-strong, var(--m-line)); border-radius: var(--m-r); background: var(--m-bg); color: var(--m-text); cursor: pointer; }
     .nm-ico:hover:not(:disabled) { background: var(--m-soft); }
     .nm-ico:disabled { opacity: .45; cursor: not-allowed; }
@@ -228,7 +230,7 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
                   <option value="">Choose an agent…</option>
                   @for (a of agents(); track a.key) { <option [value]="a.key" [selected]="a.key === agent()">{{ a.label }}</option> }
                 </select>
-                <button type="button" class="nm-btn sm" [disabled]="!agent()" (click)="template()" title="Download sample template (.xlsx) for this agent" aria-label="Download template">
+                <button type="button" class="nm-btn" [disabled]="!agent()" (click)="template()" title="Download sample template (.xlsx) for this agent" aria-label="Download template">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 11 5 5 5-5"/><path d="M5 20h14"/></svg>
                   Template
                 </button>
@@ -270,6 +272,12 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
                 <div class="nm-hero-n"><b>{{ k.will_dial }}</b><span>row{{ k.will_dial === 1 ? '' : 's' }} correct</span></div>
                 <div class="nm-split" [class.has-bad]="k.bad.length" aria-hidden="true"><i [style.transform]="'scaleX(' + (k.rows ? k.will_dial / k.rows : 0) + ')'"></i></div>
                 <p class="nm-hero-s">{{ k.rows }} row{{ k.rows === 1 ? '' : 's' }} read · {{ k.will_dial }} correct@if (k.skipped) { · {{ k.skipped }} filtered out } · <b [class.no]="k.bad.length">{{ k.bad.length }} with problems</b>@if (k.calls && k.calls !== k.will_dial) { · {{ k.calls }} call{{ k.calls === 1 ? '' : 's' }} (rows for one contact share a call) }@if (k.tests) { · {{ k.tests }} test number{{ k.tests === 1 ? '' : 's' }} left out }</p>
+                @if (k.wallet; as w) {
+                  <p class="nm-hero-s" [style.color]="w.minutes_remaining === 0 ? 'var(--m-bad)' : (k.estimated_minutes || 0) > w.minutes_remaining ? 'var(--m-warn)' : 'var(--m-muted)'">
+                    Estimated usage: <b>~{{ k.estimated_minutes || 0 }} mins</b> · Workspace balance: <b>{{ w.minutes_remaining }} mins left</b>
+                    @if (w.minutes_remaining === 0) { (Out of minutes — top up in Settings → Billing &amp; minutes) }
+                  </p>
+                }
               </div>
               @if (k.conversion; as cv) {
                 <div class="nm-cv">
@@ -290,7 +298,7 @@ const mins = (m: number) => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m %
                     <div class="nm-cv-top">
                       @for (c of enrichedTags(cv); track c.key) {
                         <span class="nm-pill" [class.lkp]="c.source === 'lookup'" [class.enr]="c.source !== 'lookup'" [title]="c.enrich_name || c.source">
-                          {{ c.key }} ({{ c.source === 'lookup' ? 'Lookup' : c.source === 'enriched_fanout' ? 'Enriched 1:N' : 'Enriched' }})
+                          {{ c.key }} ({{ c.source === 'lookup' ? 'Lookup' : c.source === 'enriched_fanout' ? 'Auto-filled (multiple rows)' : 'Auto-filled' }})
                         </span>
                       }
                       @if (extraEnrichedCount(cv) > 0) {
@@ -521,7 +529,7 @@ export class NewCampaignComponent {
     const k = this.check(); if (!k) return '';
     if (!k.rows) return 'No rows found in this file. Fill in the template and upload it again.';
     if (k.matched && !k.matched.length) return 'This is not the template for this agent: none of its columns were found. Download the template, fill it in and upload again.';
-    if (k.missing.some((c) => /phone|mobile/i.test(c))) return 'The phone column is missing. Add a phone column (or enable Input Enrichment in Tools) and upload again.';
+    if (k.missing.some((c) => /phone|mobile/i.test(c))) return 'The phone column is missing. Add a phone column (or enable Input Enrichment on the Agent canvas) and upload again.';
     return '';
   });
   protected readonly canContinue = computed(() => !this.fileWrong() && (this.check()?.will_dial ?? 0) > 0);

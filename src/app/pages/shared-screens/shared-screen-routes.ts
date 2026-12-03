@@ -12,7 +12,12 @@ function reportSource(api: ApiService, router: Router): CallingReportSource {
     calls: (sc, box, skip, limit, f) => api.callingReportCalls(sc, box, skip, limit, f),
     exportXlsx: (sc, box, f) => api.callingReportExport(sc, box, f),
     values: (sc, box, f, col, q) => api.reportColumnValues(sc, box, f, col, q),
-    openCall: (row) => router.navigate(['/calls', row.id]),
+    openCall: (row) => {
+      const fromCampaign = router.url.startsWith('/campaigns/');
+      router.navigate(['/calls', row.id], {
+        queryParams: fromCampaign ? { from: 'campaign', cid: row.campaign_id || '' } : { from: 'calls' },
+      });
+    },
   };
 }
 const ALL = () => ({ period: 'all' as const, from: new Date(0).toISOString(), to: new Date().toISOString(), days: 0, agents: [], includeTests: false });
@@ -55,7 +60,7 @@ export class EchoFollowUpsPage {
   readonly source: FollowUpsSource = {
     list: (p) => this.api.actionNeeded(p), act: (id, a) => this.api.actionAct(id, a), exportXlsx: (p) => this.api.actionExport(p),
     bulk: (ids, a) => this.api.actionBulk(ids, a), openSupplier: (phone) => this.router.navigate(['/suppliers', phone]),
-    openCall: (row) => this.router.navigate(['/calls', row.id]),
+    openCall: (row) => this.router.navigate(['/calls', row.id], { queryParams: { from: 'calls' } }),
   };
 }
 
@@ -63,5 +68,5 @@ export class EchoFollowUpsPage {
 export class EchoSupplierPage {
   private api = inject(ApiService); private router = inject(Router);
   /** Supplier 360: every call, PO, promise and open action for one number. */
-  readonly source: SupplierSource = { load: (p) => this.api.supplier(p), openCall: (id) => this.router.navigate(['/calls', id]), openActions: () => this.router.navigate(['/follow-ups']), back: () => history.back() };
+  readonly source: SupplierSource = { load: (p) => this.api.supplier(p), openCall: (id) => this.router.navigate(['/calls', id], { queryParams: { from: 'calls' } }), openActions: () => this.router.navigate(['/follow-ups']), back: () => history.back() };
 }

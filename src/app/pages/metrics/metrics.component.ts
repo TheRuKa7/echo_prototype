@@ -49,7 +49,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
         <button type="button" role="tab" class="mt-tab" [class.on]="tab() === 'builder'" [attr.aria-selected]="tab() === 'builder'" (click)="tab.set('builder')">
           <app-icon name="gauge" [size]="14"></app-icon> Quality &amp; speed
         </button>
-        @if (isMoglix()) {
+        @if (isPlatformAdmin()) {
           <button type="button" role="tab" class="mt-tab" [class.on]="tab() === 'internal'" [attr.aria-selected]="tab() === 'internal'" (click)="tab.set('internal')">
             <app-icon name="server" [size]="14"></app-icon> Internal
           </button>
@@ -88,7 +88,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
                 <app-hint text="Positive business outcomes ÷ Answered. Separate from Success rate, which also includes Partial and Callback outcomes."></app-hint>
               </div>
               <div class="cr-kpi-val">{{ pct(tm?.wall?.goal_positive_rate) }}</div>
-              <div class="cr-kpi-sub">Part {{ pct(tm?.wall?.goal_partial_rate) }} · CB {{ pct(tm?.wall?.goal_callback_rate) }} · Neg {{ pct(tm?.wall?.goal_negative_rate) }}</div>
+              <div class="cr-kpi-sub">Partial {{ pct(tm?.wall?.goal_partial_rate) }} · Callback {{ pct(tm?.wall?.goal_callback_rate) }} · Negative {{ pct(tm?.wall?.goal_negative_rate) }}</div>
             </div>
             <div class="cr-kpi">
               <div class="cr-kpi-top">
@@ -168,7 +168,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
                   <tbody>
                     @for (c of visibleCampaigns(); track c.campaign_id) {
                       <tr>
-                        <td class="mt-cut" [title]="c.campaign"><a [routerLink]="['/campaigns', c.campaign_id]" class="mt-link">{{ c.campaign }}</a></td>
+                        <td class="mt-cut" [title]="c.campaign"><a [routerLink]="['/campaigns', c.campaign_id]" class="mt-link">{{ cleanName(c.campaign) }}</a></td>
                         <td class="mt-cut" [title]="c.agent">{{ c.agent }}</td>
                         <td>{{ c.status }}</td>
                         <td class="num">{{ c.answered }}/{{ c.planned }}</td>
@@ -251,7 +251,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
             <div class="card mt-pad">
               <div class="cr-thead">
                 <span>Cost detail <app-hint text="Spend per minute of talk and breakdown across Listen, Think, Speak, and Phone."></app-hint></span>
-                <span class="mono" style="font-size:11px">₹{{ tm.economics.cost_per_min_inr }}/min ({{ '$' + tm.economics.cost_per_min_usd.toFixed(3) }}/m)</span>
+                <span class="mono" style="font-size:11px">₹{{ tm.economics.cost_per_min_inr }}/min</span>
               </div>
               <div class="cr-wf-track" title="Stage Cost Share">
                 <span [style.width.%]="tm.economics.stage_share.stt" style="background:#3b82f6" [title]="'Listen ' + tm.economics.stage_share.stt + '%'"></span>
@@ -297,8 +297,8 @@ type Period = 'today' | '7d' | '30d' | 'all';
           </div>
         }
 
-        <!-- ── Tab 3: Internal (Tier C — Moglix platform org only) ────────────── -->
-        @if (tab() === 'internal' && isMoglix() && tm) {
+        <!-- ── Tab 3: Internal (Platform admin org only) ────────────────────── -->
+        @if (tab() === 'internal' && isPlatformAdmin() && tm) {
           <div class="mt-grid-2">
             <div class="card mt-pad">
               <div class="cr-thead">
@@ -397,7 +397,7 @@ type Period = 'today' | '7d' | '30d' | 'all';
     .mt-tab { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ds-text-muted); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap; }
     .mt-tab:hover { color: var(--ds-text); }
     .mt-tab.on { color: var(--ds-accent-fg, var(--ds-accent)); border-bottom-color: var(--ds-accent, #047857); font-weight: 650; }
-    .mt-kpis-6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+    .mt-kpis-6 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
     .mt-funnel-strip { display: flex; align-items: center; gap: 8px; padding: 12px 14px; overflow-x: auto; }
     .mt-fstep { flex: 1 1 0; min-width: 110px; border: 1px solid var(--ds-border); border-radius: 9px; padding: 8px 10px; display: grid; gap: 2px; background: var(--ds-surface-sunken); }
     .mt-fstep span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--ds-text-muted); font-weight: 600; }
@@ -444,7 +444,7 @@ export class MetricsComponent {
   protected readonly includeTests = signal(false);
   protected readonly tab = signal<MetricsTab>('business');
   protected readonly wfMode = signal<'p50' | 'p95'>('p50');
-  protected readonly isMoglix = computed(() => this.auth.currentOrgId() === 'org_moglix');
+  protected readonly isPlatformAdmin = computed(() => !!this.auth.me()?.platform_admin);
 
   protected readonly loading = signal(false);
   protected readonly error = signal('');
@@ -460,7 +460,7 @@ export class MetricsComponent {
 
   constructor() {
     effect(() => {
-      if (!this.isMoglix() && this.tab() === 'internal') this.tab.set('business');
+      if (!this.isPlatformAdmin() && this.tab() === 'internal') this.tab.set('business');
     });
     effect(() => {
       this.period();
@@ -513,4 +513,5 @@ export class MetricsComponent {
   protected pct(x: number | null | undefined): string { return x == null ? '—' : `${Math.round(x * 100)}%`; }
   protected pct1(x: number | null | undefined): string { return x == null ? '—' : `${(x * 100).toFixed(1)}%`; }
   protected mmss(s: number | null | undefined): string { if (s == null) return '—'; const t = Math.round(s); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; }
+  protected cleanName(s: string): string { return String(s || '').replace(/_[0-9a-f]{20,}$/i, '').trim(); }
 }

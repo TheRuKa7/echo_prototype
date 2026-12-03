@@ -52,8 +52,14 @@ export const ENDPOINTS = {
    * against the caller's own membership regardless of what's in the URL. */
   org: {
     users: (orgId: string) => `/api/orgs/${seg(orgId)}/users`,
+    inviteUser: (orgId: string) => `/api/orgs/${seg(orgId)}/users/invite`,
+    resendInvite: (orgId: string, userId: string) => `/api/orgs/${seg(orgId)}/users/${seg(userId)}/resend`,
     userRole: (orgId: string, userId: string) => `/api/orgs/${seg(orgId)}/users/${seg(userId)}/role`,
+    userAccess: (orgId: string, userId: string) => `/api/orgs/${seg(orgId)}/users/${seg(userId)}/access`,
     removeUser: (orgId: string, userId: string) => `/api/orgs/${seg(orgId)}/users/${seg(userId)}`,
+    rbac: (orgId: string) => `/api/orgs/${seg(orgId)}/rbac`,
+    rbacRoles: (orgId: string) => `/api/orgs/${seg(orgId)}/rbac/roles`,
+    rbacRole: (orgId: string, roleId: string) => `/api/orgs/${seg(orgId)}/rbac/roles/${seg(roleId)}`,
     groups: (orgId: string) => `/api/orgs/${seg(orgId)}/groups`,
     group: (orgId: string, groupId: string) => `/api/orgs/${seg(orgId)}/groups/${seg(groupId)}`,
     groupMembers: (orgId: string, groupId: string) => `/api/orgs/${seg(orgId)}/groups/${seg(groupId)}/members`,
@@ -72,6 +78,7 @@ export const ENDPOINTS = {
     credits: (orgId: string) => `/api/orgs/${seg(orgId)}/credits`,
     buyCredits: (orgId: string) => `/api/orgs/${seg(orgId)}/credits/buy`,
     autoTopup: (orgId: string) => `/api/orgs/${seg(orgId)}/credits/auto-topup`,
+    creditCaps: (orgId: string) => `/api/orgs/${seg(orgId)}/credits/caps`,
     spend: (orgId: string) => `/api/orgs/${seg(orgId)}/credits/spend`,
     /** Work done by the Vanik team: custom agents and integrations, quoted then accepted. */
     requests: (orgId: string) => `/api/orgs/${seg(orgId)}/requests`,

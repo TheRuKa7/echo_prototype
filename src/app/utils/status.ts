@@ -143,7 +143,7 @@ const OUTCOME: Record<string, [string, OutcomeGroup, string, string, boolean]> =
   // not reached: telephony status NotAnswered
   no_answer: ['No answer', 'not_reached', 'Rang, nobody picked up', 'Telephony status NotAnswered · customer status ring, Dialing, NoResponse, not_answered or NormalUnspecified', true],
   busy: ['Busy', 'not_reached', 'Line busy or the call was declined', 'Telephony status NotAnswered · customer status Busy', true],
-  unreachable: ['Unreachable', 'not_reached', 'Switched off, out of coverage or no route', 'Telephony status NotAnswered · customer status SubcriberAbsent or NoRouteDestination', true],
+  unreachable: ['Unreachable', 'not_reached', 'Switched off, out of coverage or no route', 'Telephony status NotAnswered · customer status SubscriberAbsent or NoRouteDestination', true],
   wrong_number: ['Wrong number', 'not_reached', 'The number does not exist or is written wrong', 'Customer status InvalidNumber or InvalidNumberFormat, or dial status invalid_number', false],
   blocked: ['Blocked', 'not_reached', 'DND or barred by the network', 'Customer status DND or an explicit block from the provider (never guessed from patterns)', false],
   rejected: ['Rejected', 'not_reached', 'The person or network declined the call', 'An explicit decline from the provider (Ozonetel sends none today)', false],

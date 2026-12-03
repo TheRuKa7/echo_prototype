@@ -136,7 +136,7 @@ const SUB_TYPES = ['string', 'number', 'date', 'boolean', 'enum'];
                   <span class="tag" [class.ok]="d.source === 'enriched'" [class.info]="d.source === 'lookup'" [class.muted]="!d.source || d.source === 'sheet'">
                     {{ d.source === 'enriched' ? 'Enriched (auto-fetched)' : d.source === 'lookup' ? 'Lookup ID' : 'Sheet column' }}
                   </span>
-                  <small style="color:var(--muted)">Managed via Tools → Input Enrichment</small>
+                  <small style="color:var(--muted)">Managed via the Input Enrichment node</small>
                 </div>
               </div>
 

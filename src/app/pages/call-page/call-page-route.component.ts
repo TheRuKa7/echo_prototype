@@ -21,6 +21,8 @@ export class CallPageRouteComponent {
     openSupplier: (phone) => this.router.navigate(['/suppliers', phone]),
     sendMessage: (id, m) => this.api.sendCallMessage(id, m),
     audio: (path) => this.api.recordingBlob(path),
+    inputFile: (id) => this.api.callInputFile(id),
+    outputFile: (id) => this.api.callOutputFile(id),
     changeOutcome: (id, reason, note) => this.api.changeCallOutcome(id, reason, note),
     home: '/overview',
     base: '/calls',

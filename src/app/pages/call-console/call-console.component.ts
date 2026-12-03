@@ -72,10 +72,12 @@ const FALLBACK_VOICE_META: Record<string, { desc: string; recommended?: boolean 
 };
 
 const STS_METRICS: Record<string, { latency: string; cost: string; latency_ms: number; cost_per_min: number }> = {
-  'gemini-live-2.5-flash': { latency: 'Native ~580 ms audio-to-audio', cost: '~$0.048 / min', latency_ms: 580, cost_per_min: 0.048 },
-  'gemini-3.8-live': { latency: 'Native ~490 ms audio-to-audio', cost: '~$0.052 / min', latency_ms: 490, cost_per_min: 0.052 },
-  'gemini-3.8-live-thinking': { latency: 'Extended ~880 ms thinking turn', cost: '~$0.078 / min', latency_ms: 880, cost_per_min: 0.078 },
+  'gemini-live-2.5-flash': { latency: 'Native ~580 ms audio-to-audio', cost: '₹4.08 / min', latency_ms: 580, cost_per_min: 0.048 },
+  'gemini-3.8-live': { latency: 'Native ~490 ms audio-to-audio', cost: '₹4.42 / min', latency_ms: 490, cost_per_min: 0.052 },
+  'gemini-3.8-live-thinking': { latency: 'Extended ~880 ms thinking turn', cost: '₹6.63 / min', latency_ms: 880, cost_per_min: 0.078 },
 };
+
+const ACRONYMS = new Set(['po', 'id', 'sku', 'gst', 'gstin', 'eta', 'otp', 'url', 'dnd', 'api', 'uom', 'msn', 'spo', 'rfq', 'kyc', 'cdd', 'qc', 'sr']);
 
 @Component({
   selector: 'app-call-console',
@@ -84,8 +86,12 @@ const STS_METRICS: Record<string, { latency: string; cost: string; latency_ms: n
   templateUrl: './call-console.component.html',
 })
 export class CallConsoleComponent implements OnInit, OnDestroy {
-  /** contact_name becomes Contact name; the raw key stays in the hover. */
-  niceKey(k: string): string { return String(k).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()); }
+  /** contact_name becomes Contact name; preserves PO, ID, SKU, etc. */
+  niceKey(k: string): string {
+    const words = String(k || '').replace(/_/g, ' ').trim().split(/\s+/).filter(Boolean);
+    return words.map((w, i) => ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w.toLowerCase())).join(' ');
+  }
+  showTechLatency = signal(false);
   audio = inject(AudioService);
   private api = inject(ApiService);
   private route = inject(ActivatedRoute);
@@ -246,11 +252,11 @@ export class CallConsoleComponent implements OnInit, OnDestroy {
     return e.mode === 's2s' ? name('s2s', e.s2s) : [name('stt', e.stt), name('llm', e.llm), name('tts', e.tts)].join(' · ');
   });
   modelList(kind: string): ModelEntry[] { return this.catalog()[kind] || []; }
-  fmtCost(n?: number): string { return `$${(n ?? 0).toFixed(3)}/m`; }
+  fmtCost(n?: number): string { return `₹${((n ?? 0) * 85).toFixed(2)}/m`; }
   short(x: string): string { return String(x || '').split(/ \(|;| per call| · /)[0]; }
   perMin(cost?: string): string {
     const rs = cost?.match(/Rs\s*([\d.]+)/); if (rs) return `₹${rs[1]} / min`;
-    const d = cost?.match(/\$\s*([\d.]+)/); return d ? `$${d[1]} / min` : '';
+    const d = cost?.match(/\$\s*([\d.]+)/); return d ? `₹${(Number(d[1]) * 85).toFixed(2)} / min` : '';
   }
   patchEngine(c: Partial<EngineConfig>): void { this.engine.update((e) => ({ ...e, ...c })); this.override.set(true); }
   patchBehaviour(e: EngineConfig): void { this.engine.set({ ...e }); this.override.set(true); }

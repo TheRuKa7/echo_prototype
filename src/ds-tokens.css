@@ -76,7 +76,7 @@
 :root[data-theme="dark"], :root.dark {
   color-scheme: dark;
   --ds-bg: #000000;
-  --ds-surface-sunken: #0c0b0a;
+  --ds-surface-sunken: #141311;
   --ds-surface: #0c0b0a;
   --ds-surface-raised: #171614;
   --ds-sidebar: #0a0908;

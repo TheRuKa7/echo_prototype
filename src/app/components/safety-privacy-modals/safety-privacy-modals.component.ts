@@ -42,6 +42,9 @@ export const PII_GROUPS: PiiGroup[] = [
   {
     title: 'Government identifiers',
     items: [
+      { key: 'aadhaar', label: 'Aadhaar' },
+      { key: 'pan', label: 'PAN' },
+      { key: 'gstin', label: 'GSTIN' },
       { key: 'ssn', label: 'SSN' },
       { key: 'passport', label: 'Passport' },
       { key: 'driver_license', label: "Driver's license" },
@@ -254,7 +257,7 @@ export const DEFAULT_GUARDRAILS: GuardrailsConfig = {
     .sp-tip:hover::after,
     .sp-tip:focus-visible::after {
       content: attr(data-tip);
-      position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 40;
+      position: absolute; left: 0; top: calc(100% + 6px); z-index: 40;
       width: max-content; max-width: min(260px, 72vw);
       padding: 6px 9px; border-radius: var(--ds-r-sm);
       background: var(--ds-tooltip-bg); color: var(--ds-tooltip-text);

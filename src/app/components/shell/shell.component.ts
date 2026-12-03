@@ -82,6 +82,12 @@ const PAGE_NEED: [RegExp, string, string][] = [
           <span class="sb-k">Today</span>
           <span class="sb-row"><span>Calls</span><b class="mono">{{ fmtNum(today()?.total_calls ?? 0) }}</b></span>
           <span class="sb-row"><span>Talk time</span><b class="mono">{{ fmtSecs(today()?.funnel?.talk_seconds ?? 0) }}</b></span>
+          @if (minutesLeft() !== null) {
+            <a [routerLink]="['/settings']" [queryParams]="{ tab: 'billing' }" class="sb-row" style="text-decoration:none; margin-top:4px; padding-top:4px; border-top:1px solid var(--ds-border)"
+              [style.color]="minutesLeft() === 0 ? 'var(--ds-danger-fg)' : minutesLow() ? 'var(--ds-warning-fg)' : 'inherit'" title="Open Billing & Minutes">
+              <span>Minutes left</span><b class="mono">{{ fmtNum(minutesLeft()!) }}m</b>
+            </a>
+          }
         </div>
 
         <div class="sb-foot">
@@ -92,18 +98,20 @@ const PAGE_NEED: [RegExp, string, string][] = [
                 @for (m of auth.me()!.memberships; track m.org_id) { <option [value]="m.org_id" [selected]="m.org_id === auth.currentOrgId()">{{ m.org_name }}</option> }
               </select>
             </label>
+          } @else if (currentOrgName()) {
+            <div class="sb-org sb-txt"><span class="sb-k">Workspace · {{ currentOrgName() }}</span></div>
           }
           <div class="sb-me">
             <span class="sb-avatar" [title]="auth.me()?.email || ''">{{ initials() }}</span>
-            <span class="sb-txt sb-who"><b>{{ currentOrgName() || 'Echo' }}</b><small [title]="auth.me()?.email || ''">{{ auth.me()?.email || '' }}</small></span>
+            <span class="sb-txt sb-who"><b>{{ auth.me()?.display_name || (auth.me()?.email || '').split('@')[0] || 'Account' }}</b><small [title]="auth.me()?.email || ''">{{ auth.me()?.email || '' }}</small></span>
             <button type="button" class="sb-theme sb-txt" (click)="cycleTheme()" [title]="'Theme: ' + themeLabel()" [attr.aria-label]="'Theme: ' + themeLabel()"><app-icon [name]="themeIcon()" [size]="16"></app-icon></button>
             <button type="button" class="sb-out sb-txt" (click)="signOut()" title="Sign out" aria-label="Sign out"><app-icon name="signout" [size]="16"></app-icon></button>
           </div>
         </div>
 
         <!-- Quick open and close, halfway down the edge. -->
-        <button type="button" class="sb-handle" (click)="toggle($event)" [attr.aria-label]="isOpen() ? 'Close sidebar' : 'Keep sidebar open'" [title]="isOpen() ? 'Close' : 'Keep open'">
-          <app-icon [name]="isOpen() ? 'chevronLeft' : 'chevronRight'" [size]="14" [strokeWidth]="2"></app-icon>
+        <button type="button" class="sb-handle" (click)="toggle($event)" [attr.aria-label]="pinned() ? 'Unpin sidebar' : 'Pin sidebar open'" [title]="pinned() ? 'Unpin sidebar' : 'Pin sidebar open'">
+          <app-icon [name]="pinned() ? 'chevronLeft' : 'chevronRight'" [size]="14" [strokeWidth]="2"></app-icon>
         </button>
       </aside>
 
@@ -127,9 +135,23 @@ export class ShellComponent implements OnInit, OnDestroy {
   activeCalls = computed(() => this.today()?.active_calls || 0);
   /** Open follow ups, shown on the side bar so nobody has to go and look. */
   followCount = signal(0);
+  minutesLeft = signal<number | null>(null);
+  minutesLow = signal(false);
   private followTimer: any = null;
   private stopDialogKeys?: () => void;
   private routerSub?: { unsubscribe(): void };
+  private async loadMinutes(): Promise<void> {
+    const org = this.auth.currentOrgId();
+    if (!org) return;
+    try {
+      const cr = await this.api.credits(org);
+      if (cr && cr.minutes_remaining !== undefined) {
+        this.minutesLeft.set(Number(cr.minutes_remaining));
+        this.minutesLow.set(!!cr.low);
+      }
+    } catch { /* ignore if unavailable */ }
+  }
+  private readonly onCreditsChanged = (): void => { void this.loadMinutes(); };
   private async loadFollowCount(): Promise<void> {
     try {
       const r = await this.api.actionNeeded({ lane: 'you', group: 'all', kind: 'all', owner: 'all', q: '' });
@@ -179,11 +201,11 @@ export class ShellComponent implements OnInit, OnDestroy {
   groups = computed(() => {
     const v = this.visibleNav();
     const WS = ['/team', '/settings'];
-    const work = v.filter((n) => !WS.includes(n.to));
-    const ws = [
-      ...v.filter((n) => WS.includes(n.to)),
+    const work = [
+      ...v.filter((n) => !WS.includes(n.to)),
       ...(this.isAgentAdmin() && previewCan('agents:view') ? [{ to: '/playground', icon: 'sliders', label: 'Agent playground' }] : []),
     ];
+    const ws = v.filter((n) => WS.includes(n.to));
     // Documentation is for everyone, at the end of the list.
     const help = [
       ...(previewCan('dashboard:view') ? [{ to: '/docs', icon: 'book', label: 'Documentation' }] : []),
@@ -210,7 +232,7 @@ export class ShellComponent implements OnInit, OnDestroy {
   toggle(e: Event): void {
     e.stopPropagation();
     if (this.drawer()) { this.drawer.set(false); return; }
-    if (this.isOpen()) { this.setPin(false); this.hovered.set(false); this.suppress = true; } else { this.setPin(true); }
+    if (this.pinned()) { this.setPin(false); this.hovered.set(false); this.suppress = true; } else { this.setPin(true); this.hovered.set(true); }
   }
   private setPin(v: boolean): void { this.pinned.set(v); try { localStorage.setItem('echo.sidebar.pinned', v ? '1' : '0'); } catch { /* private mode */ } }
   private readPin(): boolean { try { return localStorage.getItem('echo.sidebar.pinned') === '1'; } catch { return false; } }
@@ -252,7 +274,9 @@ export class ShellComponent implements OnInit, OnDestroy {
     this.applyTheme();
     this.media.addEventListener('change', this.applyTheme);
     window.addEventListener('echo:followups-changed', this.onFollowupsChanged);
+    window.addEventListener('echo:credits-changed', this.onCreditsChanged);
     this.loadFollowCount();
+    this.loadMinutes();
     this.followTimer = setInterval(() => this.loadFollowCount(), 15000);
     // A page refresh restores accessToken/currentOrgId from localStorage but
     // not `me` (never persisted — it's re-fetched, not stored, so a role
@@ -278,6 +302,7 @@ export class ShellComponent implements OnInit, OnDestroy {
     clearTimeout(this.hoverTimer);
     this.media.removeEventListener('change', this.applyTheme);
     window.removeEventListener('echo:followups-changed', this.onFollowupsChanged);
+    window.removeEventListener('echo:credits-changed', this.onCreditsChanged);
     this.stopDialogKeys?.();
     this.routerSub?.unsubscribe();
   }

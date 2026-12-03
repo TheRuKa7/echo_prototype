@@ -136,6 +136,10 @@ export class LoginComponent {
 
   async signInSso(provider: 'microsoft' | 'google'): Promise<void> {
     if (this.busy()) return;
+    if (!this.demo) {
+      this.error.set(`Single sign-on via ${provider === 'microsoft' ? 'Microsoft' : 'Google'} must be configured in workspace settings.`);
+      return;
+    }
     const ssoEmail = 'admin@example.com';
     await this.authenticate(() => this.api.login(ssoEmail, '', provider));
   }

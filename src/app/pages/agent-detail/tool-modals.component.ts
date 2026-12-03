@@ -44,8 +44,8 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
             <div class="modal-body tm-body">
               @if (m === 'builtin') {
                 <label class="field">
-                  <span class="field-label">Name</span>
-                  <input class="input" [ngModel]="d.name || ''" (ngModelChange)="patch({ name: $event })" placeholder="end_call" aria-label="Function name" />
+                  <span class="field-label">Name <span class="tm-muted">(Internal — fixed)</span></span>
+                  <input class="input" [ngModel]="d.name || ''" readonly placeholder="end_call" aria-label="Function name" style="opacity:0.75" />
                 </label>
 
                 <label class="field">
@@ -53,20 +53,22 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
                   <textarea class="input tm-ta" rows="3" [ngModel]="d.description || ''" (ngModelChange)="patch({ description: $event })" placeholder="Describe when to call this built-in function" aria-label="Function description"></textarea>
                 </label>
 
-                <div class="field">
-                  <span class="field-label">Custom SIP Headers</span>
-                  <small class="tm-sub">Add key/value pairs for call routing, metadata, or carrier integration.</small>
-                  <div class="tm-kv-list">
-                    @for (kv of d.sip_headers || []; track $index; let i = $index) {
-                      <div class="tm-kv-row">
-                        <input class="input mono" [ngModel]="kv.key" (ngModelChange)="patchKv('sip_headers', i, 'key', $event)" placeholder="X-Custom-Header-Name" aria-label="SIP header name" />
-                        <input class="input mono" [ngModel]="kv.value" (ngModelChange)="patchKv('sip_headers', i, 'value', $event)" placeholder="Value" aria-label="SIP header value" />
-                        <button type="button" class="btn-icon" (click)="removeKv('sip_headers', i)" aria-label="Remove SIP header"><app-icon name="trash" [size]="14"></app-icon></button>
-                      </div>
-                    }
+                @if (d.builtin_type !== 'get_current_datetime') {
+                  <div class="field">
+                    <span class="field-label">Custom SIP Headers</span>
+                    <small class="tm-sub">Add key/value pairs for call routing, metadata, or carrier integration.</small>
+                    <div class="tm-kv-list">
+                      @for (kv of d.sip_headers || []; track $index; let i = $index) {
+                        <div class="tm-kv-row">
+                          <input class="input mono" [ngModel]="kv.key" (ngModelChange)="patchKv('sip_headers', i, 'key', $event)" placeholder="X-Custom-Header-Name" aria-label="SIP header name" />
+                          <input class="input mono" [ngModel]="kv.value" (ngModelChange)="patchKv('sip_headers', i, 'value', $event)" placeholder="Value" aria-label="SIP header value" />
+                          <button type="button" class="btn-icon" (click)="removeKv('sip_headers', i)" aria-label="Remove SIP header"><app-icon name="trash" [size]="14"></app-icon></button>
+                        </div>
+                      }
+                    </div>
+                    <button type="button" class="btn btn-sm tm-add-btn" (click)="addKv('sip_headers')"><app-icon name="plus" [size]="12"></app-icon> Add</button>
                   </div>
-                  <button type="button" class="btn btn-sm tm-add-btn" (click)="addKv('sip_headers')"><app-icon name="plus" [size]="12"></app-icon> Add</button>
-                </div>
+                }
 
                 <label class="tm-check-card">
                   <input type="checkbox" [checked]="!!d.talk_while_waiting" (change)="patch({ talk_while_waiting: $any($event.target).checked })" aria-label="Talk while waiting" />
@@ -486,7 +488,7 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
             </div>
 
             <div class="modal-foot">
-              @if (!isNew() && m !== 'webhook') {
+              @if (!isNew() && m !== 'webhook' && m !== 'builtin') {
                 <button type="button" class="btn btn-stop" (click)="remove.emit()">Delete</button>
               }
               <span style="flex:1"></span>
@@ -562,8 +564,8 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
     .tm-param-row input[type=checkbox] { justify-self: center; accent-color: var(--ds-accent); width: 16px; height: 16px; }
     .tm-ptype { padding-right: 22px; font-size: 12px; }
     .tm-box-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .tm-json-wrap { position: relative; border-radius: 8px; overflow: hidden; background: #181c24; border: 1px solid var(--ds-border); }
-    .tm-json-ta { width: 100%; border: 0; background: transparent; color: #f3f4f6; padding: 12px 42px 12px 12px; font-size: 12px; line-height: 1.5; resize: vertical; outline: none; }
+    .tm-json-wrap { position: relative; border-radius: 8px; overflow: hidden; background: var(--ds-surface-sunken, #181c24); border: 1px solid var(--ds-border); }
+    .tm-json-ta { width: 100%; border: 0; background: transparent; color: var(--ds-text); padding: 12px 42px 12px 12px; font-size: 12px; line-height: 1.5; resize: vertical; outline: none; }
     .tm-json-copy {
       position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 6px;
       border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: #f9fafb;
@@ -578,7 +580,7 @@ export type ToolModalMode = 'builtin' | 'custom' | 'code' | 'webhook' | 'mcp' | 
     .tm-out-head { display: grid; grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 32px; gap: 6px; font-size: 11.5px; color: var(--ds-text-muted); font-weight: 600; }
     .tm-out-row { display: grid; grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
     .tm-dash { text-align: center; color: var(--ds-text-muted); }
-    .tm-test-out { border: 1px solid var(--ds-success-border); background: var(--ds-success-bg); color: var(--ds-success-fg); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: grid; gap: 4px; }
+    .tm-test-out { border: 1px solid var(--ds-info-border, var(--ds-border)); background: var(--ds-info-bg, var(--ds-surface-sunken)); color: var(--ds-info-fg, var(--ds-text)); border-radius: 8px; padding: 8px 10px; font-size: 12px; display: grid; gap: 4px; }
     .tm-test-out pre { margin: 0; font-size: 11.5px; color: var(--ds-text); overflow: auto; }
     .tm-exec { display: grid; gap: 8px; }
     .tm-radio { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 13px; }
@@ -657,9 +659,9 @@ export class ToolModalsComponent {
     const m = this.mode();
     const d = this.draft();
     if (m === 'builtin') {
-      if (d?.builtin_type === 'transfer_call') return 'Transfer Call';
-      if (d?.builtin_type === 'get_current_datetime') return 'Current Date & Time';
-      return 'End Call';
+      if (d?.builtin_type === 'transfer_call') return 'Transfer Call · Internal';
+      if (d?.builtin_type === 'get_current_datetime') return 'Current Date & Time · Internal';
+      return 'End Call · Internal';
     }
     if (m === 'custom') return 'Custom function';
     if (m === 'code') return 'Code Tool';
@@ -799,7 +801,7 @@ export class ToolModalsComponent {
       if (om.variable?.trim()) mapped[om.variable.trim()] = 'ASN-2026-8841';
     }
     this.customTestOut.set({
-      status: `Simulated dry run · ${d?.method || 'POST'} ${d?.url || 'https://api.example.com'} · 200 OK (local preview)`,
+      status: `Sample preview (no live HTTP request sent) · ${d?.method || 'POST'} ${d?.url || 'https://api.example.com'}`,
       body: JSON.stringify({
         simulated: true,
         ok: true,

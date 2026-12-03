@@ -13,9 +13,10 @@ const assignedByOrg = new Map();
 const assignMap = (org = 'org_moglix') => { const k = org || 'org_moglix'; if (!assignedByOrg.has(k)) assignedByOrg.set(k, new Map()); return assignedByOrg.get(k); };
 export const assigneeOf = (id, org = 'org_moglix') => assignMap(org).get(id) || null;
 export function assign(ids, to, by, org = 'org_moglix') {
-  if (!PEOPLE.includes(to)) return { error: 'Pick someone from the team' };
+  const email = String(to || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) return { error: 'Pick someone from the team' };
   const m = assignMap(org);
-  for (const id of ids) m.set(id, { to, by, at: nowIso() });
+  for (const id of ids) m.set(id, { to: email, by, at: nowIso() });
   return { ok: ids.length };
 }
 

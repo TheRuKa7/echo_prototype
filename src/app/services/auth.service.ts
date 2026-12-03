@@ -11,19 +11,31 @@ export interface Membership {
   role: OrgRole;
 }
 
+export interface UserScope {
+  type: 'all' | 'groups' | 'agents';
+  group_ids?: string[];
+  agent_keys?: string[];
+}
+
 export interface Me {
   user_id: string;
   email: string;
+  display_name?: string;
   platform_admin: boolean;
   /** Independent of platform_admin and of org role — see AgentAdminGuard
    * (voxlix-dataload). Grants access to the Agents page, nothing else. */
   agent_admin: boolean;
+  role_preset?: string;
+  view_pii?: boolean;
+  scope?: UserScope;
+  permissions?: Record<string, string[]>;
   memberships: Membership[];
 }
 
 export interface OrgUser {
   user_id: string;
   email: string;
+  display_name?: string;
   role: OrgRole;
   /** Both global, not org-scoped — see AgentAdminGuard/PlatformAdminGuard
    * (voxlix-dataload). platform_admin is read-only here — there's no toggle
@@ -31,12 +43,22 @@ export interface OrgUser {
    * someone who already has full access regardless of that flag. */
   agent_admin: boolean;
   platform_admin: boolean;
+  is_support?: boolean;
+  role_preset?: string;
+  scope?: UserScope;
+  view_pii?: boolean;
+  status?: 'active' | 'invited';
+  invited_at?: string | null;
+  invite_link?: string | null;
+  last_active_at?: string | null;
 }
 
 export interface Group {
   group_id: string;
   org_id: string;
   name: string;
+  description?: string;
+  agent_keys?: string[];
   created_by: string;
   member_ids: string[];
 }

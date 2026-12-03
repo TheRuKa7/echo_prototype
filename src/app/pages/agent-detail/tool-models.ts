@@ -29,6 +29,7 @@ export interface ToolFunctionConfig {
   id: string;
   kind: 'builtin' | 'custom';
   builtin_type?: 'end_call' | 'transfer_call' | 'get_current_datetime';
+  enabled?: boolean;
   name: string;
   description: string;
   sip_headers?: ToolKV[];
@@ -225,6 +226,7 @@ export function blankEndCallFn(): ToolFunctionConfig {
     id: uid('fn_end'),
     kind: 'builtin',
     builtin_type: 'end_call',
+    enabled: true,
     name: 'end_call',
     description: 'End the call after the goodbye has been spoken, or on a clear voicemail/IVR before any person spoke.',
     sip_headers: [{ key: '', value: '' }],
@@ -239,6 +241,7 @@ export function blankCustomFn(): ToolFunctionConfig {
   return {
     id: uid('fn_custom'),
     kind: 'custom',
+    enabled: true,
     name: '',
     description: '',
     method: 'POST',
@@ -301,6 +304,7 @@ export function defaultToolFunctions(): ToolFunctionConfig[] {
       id: 'fn_builtin_end_call',
       kind: 'builtin',
       builtin_type: 'end_call',
+      enabled: true,
       name: 'end_call',
       description: 'End the call after the goodbye has been spoken, or on a clear voicemail/IVR before any person spoke.',
       sip_headers: [{ key: '', value: '' }],
@@ -309,6 +313,7 @@ export function defaultToolFunctions(): ToolFunctionConfig[] {
     {
       id: 'fn_custom_po_status',
       kind: 'custom',
+      enabled: true,
       name: 'check_po_dispatch_status',
       description: 'Fetch latest dispatch gatepass & ASN status from ERP during the call before confirming balances.',
       method: 'POST',

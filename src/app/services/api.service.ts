@@ -112,11 +112,32 @@ export class ApiService {
   inviteOrgUser(orgId: string, email: string, password: string, role: OrgRole): Promise<OrgUser> {
     return this.sendJSON(ENDPOINTS.org.users(orgId), 'POST', { email, password, role });
   }
+  inviteMember(orgId: string, body: { email: string; display_name?: string; role_preset: string; scope?: any; view_pii?: boolean }): Promise<any> {
+    return this.sendJSON(ENDPOINTS.org.inviteUser(orgId), 'POST', body);
+  }
+  resendOrgInvite(orgId: string, userId: string): Promise<OrgUser> {
+    return this.sendJSON(ENDPOINTS.org.resendInvite(orgId, userId), 'POST', {});
+  }
   updateOrgUserRole(orgId: string, userId: string, role: OrgRole): Promise<OrgUser> {
     return this.sendJSON(ENDPOINTS.org.userRole(orgId, userId), 'PATCH', { role });
   }
+  updateUserAccess(orgId: string, userId: string, body: { role_preset?: string; scope?: any; view_pii?: boolean; display_name?: string }): Promise<OrgUser> {
+    return this.sendJSON(ENDPOINTS.org.userAccess(orgId, userId), 'PATCH', body);
+  }
   removeOrgUser(orgId: string, userId: string): Promise<void> {
     return this.sendJSON(ENDPOINTS.org.removeUser(orgId, userId), 'DELETE');
+  }
+  orgRbac(orgId: string): Promise<any> {
+    return this.getJSON(ENDPOINTS.org.rbac(orgId));
+  }
+  createCustomRole(orgId: string, role: any): Promise<any> {
+    return this.sendJSON(ENDPOINTS.org.rbacRoles(orgId), 'POST', role);
+  }
+  updateCustomRole(orgId: string, roleId: string, role: any): Promise<any> {
+    return this.sendJSON(ENDPOINTS.org.rbacRole(orgId, roleId), 'PUT', role);
+  }
+  deleteCustomRole(orgId: string, roleId: string): Promise<void> {
+    return this.sendJSON(ENDPOINTS.org.rbacRole(orgId, roleId), 'DELETE');
   }
 
   /** Platform-admin-only, not org-scoped — see admin-users.controller.ts. */
@@ -130,8 +151,8 @@ export class ApiService {
   createOrgGroup(orgId: string, name: string): Promise<Group> {
     return this.sendJSON(ENDPOINTS.org.groups(orgId), 'POST', { name });
   }
-  renameOrgGroup(orgId: string, groupId: string, name: string): Promise<Group> {
-    return this.sendJSON(ENDPOINTS.org.group(orgId, groupId), 'PATCH', { name });
+  renameOrgGroup(orgId: string, groupId: string, name: string, extra?: { description?: string; agent_keys?: string[] }): Promise<Group> {
+    return this.sendJSON(ENDPOINTS.org.group(orgId, groupId), 'PATCH', { name, ...(extra || {}) });
   }
   deleteOrgGroup(orgId: string, groupId: string): Promise<void> {
     return this.sendJSON(ENDPOINTS.org.group(orgId, groupId), 'DELETE');
@@ -270,6 +291,16 @@ export class ApiService {
   callSteps(id: string): Promise<any> { return this.getJSON(`/api/report/call/${encodeURIComponent(id)}/steps`); }
   sendCallMessage(id: string, m: any): Promise<any> { return this.sendJSON(`/api/report/call/${encodeURIComponent(id)}/messages`, 'POST', m); }
   changeCallOutcome(id: string, status_reason: string, note: string): Promise<any> { return this.sendJSON(`/api/report/call/${encodeURIComponent(id)}/outcome`, 'PATCH', { status_reason, note }); }
+  async callInputFile(id: string): Promise<Blob> {
+    const res = await fetch(this.apiUrl(`/api/report/call/${encodeURIComponent(id)}/input.xlsx`));
+    if (!res.ok) { this.checkUnauthorized(res); throw new Error(`HTTP ${res.status}`); }
+    return res.blob();
+  }
+  async callOutputFile(id: string): Promise<Blob> {
+    const res = await fetch(this.apiUrl(`/api/report/call/${encodeURIComponent(id)}/output.xlsx`));
+    if (!res.ok) { this.checkUnauthorized(res); throw new Error(`HTTP ${res.status}`); }
+    return res.blob();
+  }
   async recordingBlob(path: string): Promise<Blob> {
     const res = await fetch(this.apiUrl(path, {}, this.webrtcBase));
     if (!res.ok) { this.checkUnauthorized(res); throw new Error(`HTTP ${res.status}`); }
@@ -542,6 +573,9 @@ export class ApiService {
   credits(orgId: string): Promise<any> { return this.getJSON(ENDPOINTS.org.credits(orgId)); }
   buyCredits(orgId: string, pack: string, method: string): Promise<any> { return this.sendJSON(ENDPOINTS.org.buyCredits(orgId), 'POST', { pack, method }); }
   setAutoTopup(orgId: string, body: { on: boolean; pack: string; below: number }): Promise<any> { return this.sendJSON(ENDPOINTS.org.autoTopup(orgId), 'PUT', body); }
+  saveCreditCaps(orgId: string, body: { low_minutes_at?: number; per_campaign_minutes?: number; per_team_minutes?: number }): Promise<any> {
+    return this.sendJSON(ENDPOINTS.org.creditCaps(orgId), 'PUT', body);
+  }
   spendCredits(orgId: string, body: { kind: string; label: string; credits?: number; ref?: string }): Promise<any> { return this.sendJSON(ENDPOINTS.org.spend(orgId), 'POST', body); }
   createRequest(orgId: string, body: { kind: string; title: string; details: string }): Promise<any> { return this.sendJSON(ENDPOINTS.org.requests(orgId), 'POST', body); }
   acceptRequest(orgId: string, id: string): Promise<any> { return this.sendJSON(ENDPOINTS.org.acceptRequest(orgId, id), 'POST', {}); }

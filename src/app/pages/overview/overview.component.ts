@@ -67,7 +67,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
     tasks: (sc) => this.api.reportTasks(sc),
     agentStats: () => this.api.reportAgentStats(),
     saveAgentStats: (a, st) => this.api.saveReportAgentStats(a, st),
-    openCall: (row) => this.router.navigate(['/calls', row.id]),
+    openCall: (row) => this.router.navigate(['/calls', row.id], { queryParams: { from: 'calls' } }),
   };
   /** The report's period and single agent drive the sections below it. */
   onReportScope(sc: ReportScope): void {
@@ -224,7 +224,7 @@ export class OverviewComponent implements OnInit, OnDestroy {
   }
 
   /** Every call opens on its own page (no side panel). */
-  openCall(id: string): void { this.router.navigate(['/calls', id]); }
+  openCall(id: string): void { this.router.navigate(['/calls', id], { queryParams: { from: 'calls' } }); }
 
   summaryOpen(id: string): boolean {
     return !!this.expandedSummaries()[id];

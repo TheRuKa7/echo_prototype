@@ -1,6 +1,6 @@
 import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { AuthService } from '../../services/auth.service';
 import { HealthService } from '../../services/health.service';
 import { ApiService } from '../../services/api.service';
@@ -14,7 +14,7 @@ import {
 import { ConfirmComponent } from '../../components/confirm/confirm.component';
 import { IconComponent } from '../../components/icon/icon.component';
 
-type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
+type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'billing' | 'status';
 
 /**
  * Settings: Telephony providers & flows, Compliance (PII + Safety Guardrails + country calling rules),
@@ -34,6 +34,7 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
           <button type="button" role="tab" [attr.aria-selected]="tab() === 'telephony'" [class.on]="tab() === 'telephony'" (click)="setTab('telephony')">Telephony</button>
           <button type="button" role="tab" [attr.aria-selected]="tab() === 'compliance'" [class.on]="tab() === 'compliance'" (click)="setTab('compliance')">Compliance</button>
           <button type="button" role="tab" [attr.aria-selected]="tab() === 'dnc'" [class.on]="tab() === 'dnc'" (click)="setTab('dnc')">Do-not-call</button>
+          <button type="button" role="tab" [attr.aria-selected]="tab() === 'billing'" [class.on]="tab() === 'billing'" (click)="setTab('billing')">Billing &amp; minutes</button>
           <button type="button" role="tab" [attr.aria-selected]="tab() === 'status'" [class.on]="tab() === 'status'" (click)="setTab('status')">Status &amp; health</button>
         </div>
       </div>
@@ -113,7 +114,7 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
             <div class="card-head" style="gap:8px; flex-wrap:wrap">
               <div class="card-title">Calling flows <span class="pill" style="margin-left:6px">{{ enabledCount() }} active · {{ flows().length }} synced</span></div>
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-left:auto">
-                <input class="input st-search" [ngModel]="flowQ()" (ngModelChange)="flowQ.set($event)" placeholder="Filter flows or DID…" aria-label="Search flows" />
+                <input class="input st-search" [ngModel]="flowQ()" (ngModelChange)="flowQ.set($event)" placeholder="Filter flows or phone numbers…" aria-label="Search flows" />
                 <select class="select" style="min-height:30px; font-size:12px; padding:3px 26px 3px 8px" [ngModel]="flowProvider()" (ngModelChange)="flowProvider.set($event)" aria-label="Filter by provider">
                   <option value="">All providers</option>
                   @for (p of flowProviders(); track p) { <option [value]="p">{{ p }}</option> }
@@ -253,7 +254,118 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
         <app-dnc-list [source]="dncSource"></app-dnc-list>
       }
 
-      <!-- ── TAB 4 (LAST): VISUAL-ONLY STATUS & HEALTH ── -->
+      <!-- ── TAB 4: BILLING & MINUTES ── -->
+      @if (tab() === 'billing') {
+        <div class="st-stack">
+          @if (creditsData(); as cr) {
+            @if (cr.low) {
+              <div class="note bad" role="alert">
+                Low minutes balance: only <b>{{ fmtInt(cr.minutes_remaining) }} mins</b> remaining (below your {{ fmtInt(cr.low_minutes_at) }} min alert threshold).
+              </div>
+            }
+            <div class="st-bill-grid">
+              <div class="card">
+                <div class="card-head">
+                  <div class="card-title">Minutes &amp; credit wallet</div>
+                  <span class="tag" [class.ok]="!cr.low" [class.warn]="cr.low">{{ cr.low ? 'Low balance' : 'Healthy' }}</span>
+                </div>
+                <div class="card-body st-bill-body">
+                  <div class="st-bill-hero">
+                    <div>
+                      <b class="st-bill-num">{{ fmtInt(cr.minutes_remaining) }} <small>mins left</small></b>
+                      <div class="st-prov-meta">{{ fmtInt(cr.balance) }} credits available · ₹{{ cr.cost_per_min_inr || 6 }}/min · {{ fmtInt(cr.minutes_used_30d) }} mins used in 30 days</div>
+                    </div>
+                  </div>
+                  <div class="st-meter" style="width:100%; height:10px" aria-hidden="true">
+                    <i [style.width.%]="cr.minutes_included ? Math.min(100, (100 * cr.minutes_remaining) / cr.minutes_included) : 0"></i>
+                  </div>
+
+                  <div class="st-caps-grid">
+                    <label class="field">
+                      <span class="field-label">Low balance warning (mins)</span>
+                      <input class="input" type="number" min="0" [(ngModel)]="capLowMins" />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Max minutes per campaign (0 = unlimited)</span>
+                      <input class="input" type="number" min="0" [(ngModel)]="capPerCampaign" />
+                    </label>
+                    <label class="field">
+                      <span class="field-label">Monthly team allowance (0 = shared pool)</span>
+                      <input class="input" type="number" min="0" [(ngModel)]="capPerTeam" />
+                    </label>
+                  </div>
+
+                  <div class="st-slots-bar">
+                    <label class="st-tog">
+                      <input type="checkbox" [(ngModel)]="autoTopupOn" />
+                      <span>Auto top-up when credits drop below</span>
+                    </label>
+                    <input class="input" type="number" style="width:110px; min-height:30px" [(ngModel)]="autoTopupBelow" [disabled]="!autoTopupOn" aria-label="Auto top-up threshold credits" />
+                    <select class="select" style="width:auto; min-height:30px" [(ngModel)]="autoTopupPack" [disabled]="!autoTopupOn" aria-label="Auto top-up pack">
+                      @for (p of cr.packs; track p.key) { <option [value]="p.key">{{ p.label }} ({{ fmtInt(p.credits) }})</option> }
+                    </select>
+                    <button type="button" class="btn btn-sm btn-primary" style="margin-left:auto" (click)="saveBillingSettings()" [disabled]="billingBusy() || !canManageBilling()">
+                      {{ billingBusy() ? 'Saving…' : 'Save limits & auto top-up' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <div class="card-title">Add calling minutes</div>
+                  <select class="select" style="width:auto; min-height:28px; font-size:12px" [(ngModel)]="payMethod" aria-label="Payment method">
+                    <option value="upi">UPI</option>
+                    <option value="card">Card</option>
+                    <option value="invoice">Accounts invoice</option>
+                  </select>
+                </div>
+                <div class="card-body st-packs-grid">
+                  @for (p of cr.packs; track p.key) {
+                    <div class="st-pack-card" [class.best]="p.best">
+                      <div class="st-prov-top">
+                        <b>{{ p.label }}</b>
+                        @if (p.best) { <span class="tag ok">Best value</span> }
+                      </div>
+                      <div class="st-pack-mins">{{ fmtInt(Math.floor((p.credits + p.bonus) / (cr.minutes_rate || 6))) }} mins</div>
+                      <small class="st-prov-meta">{{ fmtInt(p.credits + p.bonus) }} credits · ₹{{ fmtInt(p.price) }}</small>
+                      <button type="button" class="btn btn-sm btn-primary" (click)="buyPack(p.key)" [disabled]="billingBusy() || !canManageBilling()">
+                        Buy pack
+                      </button>
+                    </div>
+                  }
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Recent usage &amp; top-up ledger</div>
+                <span class="pill">{{ cr.ledger?.length || 0 }} entries</span>
+              </div>
+              <div class="health-rows" style="max-height:320px; overflow-y:auto">
+                @for (e of cr.ledger || []; track e.id) {
+                  <div class="health-row st-flow-row">
+                    <div>
+                      <b>{{ e.label }}</b>
+                      <small class="row-sub" style="margin-left:8px">{{ e.group }} · {{ e.by }}</small>
+                    </div>
+                    <span class="mono" [style.color]="e.credits >= 0 ? 'var(--ds-success-fg)' : 'var(--ds-text)'">
+                      {{ e.credits >= 0 ? '+' : '' }}{{ fmtInt(e.credits) }} cr ({{ Math.round(Math.abs(e.credits) / (cr.minutes_rate || 6)) }} mins)
+                    </span>
+                  </div>
+                } @empty {
+                  <div class="empty-sub" style="padding:14px 16px">No ledger activity yet.</div>
+                }
+              </div>
+            </div>
+          } @else {
+            <div class="card"><div class="card-body"><div class="empty-sub">Loading billing &amp; minutes…</div></div></div>
+          }
+        </div>
+      }
+
+      <!-- ── TAB 5 (LAST): VISUAL-ONLY STATUS & HEALTH ── -->
       @if (tab() === 'status') {
         <div class="card">
           <div class="card-head" style="gap:8px">
@@ -280,7 +392,7 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
                 <div class="st-vis-top">
                   <span class="st-ring" aria-hidden="true"><i></i></span>
                   <b>Telephony</b>
-                  <span class="mono st-vis-num">{{ tel()?.carriers?.length ?? 1 }} live</span>
+                  <span class="mono st-vis-num">{{ tel()?.carriers?.length ?? 0 }} live</span>
                 </div>
                 <div class="st-bars" aria-hidden="true">
                   @for (i of [1,2,3,4,5]; track i) { <i [class.on]="h()?.ozonetel?.configured !== false && i <= 5"></i> }
@@ -326,6 +438,7 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
             <button type="button" class="btn-icon" aria-label="Close" (click)="closeConnectModal()"><app-icon name="close" [size]="16"></app-icon></button>
           </div>
           <div class="modal-body" style="display:grid; gap:14px">
+            @if (modalError()) { <div class="note bad" role="alert">{{ modalError() }}</div> }
             <div class="field">
               <span class="field-label">Select provider</span>
               <div class="st-mod-provs">
@@ -468,6 +581,16 @@ type SettingsTab = 'telephony' | 'compliance' | 'dnc' | 'status';
     .st-bars { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; height: 8px; }
     .st-bars i { display: block; border-radius: 3px; background: var(--ds-border); }
     .st-bars i.on { background: var(--ds-success); }
+    .st-bill-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; }
+    .st-bill-body { display: grid; gap: 12px; }
+    .st-bill-num { font-size: 26px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+    .st-bill-num small { font-size: 13px; font-weight: 500; color: var(--ds-text-muted); }
+    .st-caps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+    .st-packs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+    .st-pack-card { border: 1px solid var(--ds-border); border-radius: 10px; padding: 10px 12px; background: var(--ds-surface-sunken); display: grid; gap: 6px; align-content: start; }
+    .st-pack-card.best { border-color: var(--ds-accent); background: var(--ds-surface); }
+    .st-pack-mins { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    @media (max-width: 900px) { .st-bill-grid { grid-template-columns: 1fr; } }
     @media (max-width: 720px) { .st-ret-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .st-search { width: 100%; } }
   `],
 })
@@ -481,15 +604,30 @@ export class SettingsComponent implements OnInit {
   health = inject(HealthService);
   private api = inject(ApiService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
+  protected readonly Math = Math;
   apiBase = API_BASE;
   h = this.health.health;
 
   tab = signal<SettingsTab>('telephony');
   error = signal('');
+  modalError = signal('');
   notice = signal('');
-  org = computed(() => this.auth.currentMembership()?.org_name ? `${this.auth.currentMembership()?.org_name} (${this.auth.currentMembership()?.role})` : 'Moglix');
+  org = computed(() => this.auth.currentMembership()?.org_name || 'Workspace');
   isAgentAdmin = computed(() => !!this.auth.me()?.platform_admin || !!this.auth.me()?.agent_admin);
+  canManageBilling = computed(() => this.auth.canAdmin() || this.auth.me()?.role_preset === 'billing_admin' || !!this.auth.me()?.permissions?.['settings']?.includes('billing'));
   apiScore = computed(() => { const ms = this.h()?.ms ?? 999; return ms < 50 ? 5 : ms < 150 ? 4 : ms < 300 ? 3 : 2; });
+
+  // Billing & Minutes state
+  creditsData = signal<any>(null);
+  billingBusy = signal(false);
+  payMethod = 'upi';
+  capLowMins = 1500;
+  capPerCampaign = 0;
+  capPerTeam = 0;
+  autoTopupOn = false;
+  autoTopupBelow = 10000;
+  autoTopupPack = 'growth';
 
   // Telephony state
   tel = signal<any>(null);
@@ -550,21 +688,97 @@ export class SettingsComponent implements OnInit {
     add: (e) => this.api.dncAdd(e),
     remove: (phone, reason) => this.api.dncRemove(phone, reason),
     setAuto: (on) => this.api.dncAuto(on),
-    openCall: (id) => this.router.navigate(['/calls', id]),
+    openCall: (id) => this.router.navigate(['/calls', id], { queryParams: { from: 'calls' } }),
   };
 
   ngOnInit(): void {
+    const qTab = this.route.snapshot.queryParamMap.get('tab') as SettingsTab | null;
+    if (qTab && ['telephony', 'compliance', 'dnc', 'billing', 'status'].includes(qTab)) this.tab.set(qTab);
     this.loadTelephony();
     this.loadFlows();
     this.loadSecurity();
+    this.loadBilling();
   }
 
   setTab(t: SettingsTab): void {
+    if (this.tab() === 'compliance' && t !== 'compliance' && this.secDirty()) {
+      this.confirmBox.set({
+        title: 'Discard unsaved compliance edits?',
+        body: 'You have unsaved changes in Compliance & PII. Switch tabs without saving?',
+        confirmLabel: 'Discard & switch',
+        danger: false,
+        run: async () => {
+          this.resetSec();
+          this.tab.set(t);
+          this.error.set('');
+          this.notice.set('');
+          if (t === 'billing') await this.loadBilling();
+        },
+      });
+      return;
+    }
     this.tab.set(t);
     this.error.set('');
     this.notice.set('');
     if (t === 'telephony' && !this.flows().length) this.loadFlows();
     if (t === 'compliance' && !this.sec()) this.loadSecurity();
+    if (t === 'billing') this.loadBilling();
+  }
+
+  fmtInt(n: any): string { return Math.round(Number(n) || 0).toLocaleString('en-IN'); }
+
+  async loadBilling(): Promise<void> {
+    const orgId = this.auth.currentOrgId();
+    if (!orgId) return;
+    try {
+      const cr = await this.api.credits(orgId);
+      this.creditsData.set(cr);
+      this.capLowMins = Number(cr.low_minutes_at ?? Math.floor((cr.low_at || 10000) / (cr.minutes_rate || 6)));
+      this.capPerCampaign = Number(cr.caps?.per_campaign_minutes || 0);
+      this.capPerTeam = Number(cr.caps?.per_team_minutes || 0);
+      this.autoTopupOn = !!cr.auto_topup?.on;
+      this.autoTopupBelow = Number(cr.auto_topup?.below || 10000);
+      this.autoTopupPack = cr.auto_topup?.pack || 'growth';
+    } catch { /* ignore */ }
+  }
+
+  async saveBillingSettings(): Promise<void> {
+    const orgId = this.auth.currentOrgId();
+    if (!orgId) return;
+    this.billingBusy.set(true);
+    this.error.set('');
+    try {
+      await this.api.saveCreditCaps(orgId, {
+        low_minutes_at: this.capLowMins,
+        per_campaign_minutes: this.capPerCampaign,
+        per_team_minutes: this.capPerTeam,
+      });
+      const cr = await this.api.setAutoTopup(orgId, { on: this.autoTopupOn, pack: this.autoTopupPack, below: this.autoTopupBelow });
+      this.creditsData.set(cr);
+      this.notice.set('Minute limits & auto top-up settings saved.');
+      window.dispatchEvent(new CustomEvent('echo:credits-changed'));
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not save billing settings.');
+    } finally {
+      this.billingBusy.set(false);
+    }
+  }
+
+  async buyPack(packKey: string): Promise<void> {
+    const orgId = this.auth.currentOrgId();
+    if (!orgId) return;
+    this.billingBusy.set(true);
+    this.error.set('');
+    try {
+      const cr = await this.api.buyCredits(orgId, packKey, this.payMethod);
+      this.creditsData.set(cr);
+      this.notice.set(`Added calling minutes (${packKey} pack).`);
+      window.dispatchEvent(new CustomEvent('echo:credits-changed'));
+    } catch (e: any) {
+      this.error.set(e.message || 'Could not complete purchase.');
+    } finally {
+      this.billingBusy.set(false);
+    }
   }
 
   async loadTelephony(): Promise<void> {
@@ -582,13 +796,15 @@ export class SettingsComponent implements OnInit {
   openConnectModal(key?: string): void {
     const first = key || this.tel()?.catalog?.[0]?.key || 'ozonetel';
     this.selectCarrier(first);
+    this.modalError.set('');
     this.connectModalOpen.set(true);
   }
-  closeConnectModal(): void { this.connectModalOpen.set(false); }
+  closeConnectModal(): void { this.connectModalOpen.set(false); this.modalError.set(''); }
   selectCarrier(key: string): void {
     this.pickCarrier.set(key);
     this.carrierFields.set({});
     this.testRes.set(null);
+    this.modalError.set('');
   }
   setCarrierField(k: string, val: string): void {
     this.carrierFields.update((m) => ({ ...m, [k]: val }));
@@ -596,13 +812,14 @@ export class SettingsComponent implements OnInit {
   }
   async testProvider(): Promise<void> {
     this.telBusy.set(true);
+    this.modalError.set('');
     try { this.testRes.set(await this.api.telTest({ carrier: this.pickCarrier(), fields: this.carrierFields() })); }
-    catch { this.error.set('Could not test provider.'); }
+    catch { this.modalError.set('Could not test provider.'); }
     finally { this.telBusy.set(false); }
   }
   async submitConnectProvider(): Promise<void> {
     this.telBusy.set(true);
-    this.error.set('');
+    this.modalError.set('');
     try {
       const tv = await this.api.telConnect({ carrier: this.pickCarrier(), fields: this.carrierFields() });
       this.tel.set(tv);
@@ -610,7 +827,7 @@ export class SettingsComponent implements OnInit {
       await this.syncProviderFlows(this.pickCarrier());
       this.notice.set(`${this.pickedCarrierObj()?.name || this.pickCarrier()} connected.`);
     } catch (e: any) {
-      this.error.set(e.message || 'Could not connect provider.');
+      this.modalError.set(e.message || 'Could not connect provider.');
     } finally {
       this.telBusy.set(false);
     }
@@ -686,11 +903,10 @@ export class SettingsComponent implements OnInit {
 
   async loadSecurity(): Promise<void> {
     try {
-      const v = await this.api.security();
+      const v: any = await this.api.security();
       this.savedSec.set(structuredClone(v));
       this.sec.set(structuredClone(v));
-      const storedConsent = localStorage.getItem('echo_consent_announcement');
-      const consent = storedConsent === null ? true : storedConsent === 'true';
+      const consent = v?.consent_announcement !== undefined ? !!v.consent_announcement : false;
       this.savedConsent.set(consent);
       this.consentAnnouncement.set(consent);
     } catch { /* ignore */ }
@@ -709,11 +925,12 @@ export class SettingsComponent implements OnInit {
     if (!this.sec()) return;
     this.secBusy.set(true);
     try {
-      const v = await this.api.saveSecurity(this.sec());
+      const v: any = await this.api.saveSecurity({ ...this.sec(), consent_announcement: this.consentAnnouncement() });
       this.savedSec.set(structuredClone(v));
       this.sec.set(structuredClone(v));
-      localStorage.setItem('echo_consent_announcement', String(this.consentAnnouncement()));
-      this.savedConsent.set(this.consentAnnouncement());
+      const consent = v?.consent_announcement !== undefined ? !!v.consent_announcement : this.consentAnnouncement();
+      this.savedConsent.set(consent);
+      this.consentAnnouncement.set(consent);
       this.notice.set('Compliance & PII settings saved.');
     } catch { this.error.set('Could not save compliance settings.'); }
     finally { this.secBusy.set(false); }

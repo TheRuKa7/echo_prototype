@@ -18,9 +18,7 @@ interface DrySampleRow {
 }
 
 /**
- * Sleek, low-cognitive-load editor for Call-level & Campaign-level Goals.
- * Shows clean goal summaries by default; per-rule editors, conditionals,
- * match logic, rollup, and simulators live behind progressive disclosure.
+ * Modern, natural-language Call Outcome & Campaign Target builder.
  */
 @Component({
   selector: 'app-goals-modal',
@@ -34,19 +32,19 @@ interface DrySampleRow {
           role="dialog"
           aria-modal="true"
           aria-label="Goals configuration"
-          (click)="$event.stopPropagation()"
+          (click)="$event.stopPropagation(); tplMenuOpen.set(false)"
         >
           <div class="modal-head">
             <div class="gm-head-copy">
               <div class="modal-title gm-title">
-                <app-icon name="target" [size]="15"></app-icon>
-                <span>Goals</span>
+                <span class="gm-head-ico" aria-hidden="true"><app-icon name="target" [size]="15"></app-icon></span>
+                <span>Goals &amp; Outcomes</span>
                 @if (agentLabel()) {
                   <span class="tag">{{ agentLabel() }}</span>
                 }
               </div>
               <div class="modal-sub">
-                Positive, Negative, or Partial outcomes from extracted outputs.
+                Classify calls into <b>Positive</b>, <b>Partial</b>, or <b>Negative</b> outcomes and set campaign KPI targets.
               </div>
             </div>
             <button type="button" class="btn-icon" aria-label="Close" (click)="close.emit()">
@@ -63,7 +61,7 @@ interface DrySampleRow {
                 [attr.aria-selected]="tab() === 'call'"
                 (click)="tab.set('call')"
               >
-                Call ({{ draft().call_goals.length }})
+                Call outcomes ({{ draft().call_goals.length }})
               </button>
               <button
                 type="button"
@@ -72,32 +70,62 @@ interface DrySampleRow {
                 [attr.aria-selected]="tab() === 'campaign'"
                 (click)="tab.set('campaign')"
               >
-                Campaign ({{ draft().campaign_goals.length }})
+                Campaign targets ({{ draft().campaign_goals.length }})
               </button>
             </div>
-            @if (tab() === 'call') {
-              <button type="button" class="btn btn-sm gm-ml-auto" (click)="addCallGoal()">
-                <app-icon name="plus" [size]="13"></app-icon> Add goal
-              </button>
-            } @else {
-              <div class="gm-add-group gm-ml-auto">
-                <button type="button" class="btn btn-sm" (click)="addCampaignGoal('target')">
-                  <app-icon name="plus" [size]="13"></app-icon> Target
+
+            <div class="gm-add-group gm-ml-auto">
+              <div class="rw-add-wrap" (click)="$event.stopPropagation()">
+                <button type="button" class="btn btn-sm" (click)="tplMenuOpen.set(!tplMenuOpen())" [attr.aria-expanded]="tplMenuOpen()">
+                  <app-icon name="sparkles" [size]="12"></app-icon> Use template
                 </button>
-                <button type="button" class="btn btn-sm" (click)="addCampaignGoal('extrema')">
-                  <app-icon name="plus" [size]="13"></app-icon> Top contributor
-                </button>
+                @if (tplMenuOpen()) {
+                  <div class="rw-type-menu ad-menu-down" role="menu">
+                    @if (tab() === 'call') {
+                      <button type="button" role="menuitem" (click)="addCallTemplate('confirm')">Positive confirmation goal</button>
+                      <button type="button" role="menuitem" (click)="addCallTemplate('escalation')">Rejection / Escalation guard</button>
+                    } @else {
+                      <button type="button" role="menuitem" (click)="addCampaignGoal('target')">Cumulative KPI target</button>
+                      <button type="button" role="menuitem" (click)="addCampaignGoal('extrema')">Top / Min contributor</button>
+                    }
+                    <button type="button" role="menuitem" (click)="resetDefaults(); tplMenuOpen.set(false)">Reset to agent defaults</button>
+                  </div>
+                }
               </div>
-            }
+
+              @if (tab() === 'call') {
+                <button type="button" class="btn btn-sm btn-primary" (click)="addCallGoal()">
+                  <app-icon name="plus" [size]="13"></app-icon> New goal
+                </button>
+              } @else {
+                <button type="button" class="btn btn-sm btn-primary" (click)="addCampaignGoal('target')">
+                  <app-icon name="plus" [size]="13"></app-icon> New target
+                </button>
+              }
+            </div>
           </div>
 
           <div class="modal-body gm-body">
             @if (tab() === 'call') {
+              @if (draft().call_goals.length > 1) {
+                <div class="gm-rollup-bar">
+                  <div class="gm-rollup-copy">
+                    <b>Multiple call goals</b>
+                    <small>How individual goal results roll up into one overall call score</small>
+                  </div>
+                  <div class="seg" role="group" aria-label="Call goals rollup rule">
+                    <button type="button" [class.on]="draft().call_rollup === 'all_positive'" (click)="setRollup('all_positive')" title="Positive only when every enabled goal is Positive">All pass</button>
+                    <button type="button" [class.on]="draft().call_rollup === 'any_positive'" (click)="setRollup('any_positive')" title="Positive if any enabled goal is Positive and none are Negative">Any passes</button>
+                    <button type="button" [class.on]="draft().call_rollup === 'majority'" (click)="setRollup('majority')" title="Outcome decided by majority">Majority</button>
+                  </div>
+                </div>
+              }
+
               <div class="gm-list">
                 @for (g of draft().call_goals; track g.id; let gi = $index) {
                   <section class="gm-row-card" [class.off]="!g.enabled" [class.open]="expandedCallId() === g.id">
                     <div class="gm-row-head" (click)="toggleExpandCall(g.id)">
-                      <label class="switch" (click)="$event.stopPropagation()" title="Enable goal">
+                      <label class="switch" (click)="$event.stopPropagation()" title="Enable or disable goal">
                         <input
                           type="checkbox"
                           [checked]="g.enabled"
@@ -107,245 +135,251 @@ interface DrySampleRow {
                         <i></i>
                       </label>
                       <div class="gm-row-copy">
-                        <b>{{ g.name || 'Untitled goal' }}</b>
-                        <small>
-                          {{ g.positive.conditions.length }} positive · {{ g.negative.conditions.length }} negative · else Partial@if (g.conditional) { · Conditional}
-                        </small>
+                        <div class="gm-row-title-line">
+                          <b>{{ g.name || 'Untitled goal' }}</b>
+                          @if (g.conditional) { <span class="tag info" style="font-size:10.5px">Conditional</span> }
+                        </div>
+                        <div class="gm-summary-pills">
+                          <span class="gm-pill pos">Positive: {{ summarizeGroup(g.positive) }}</span>
+                          <span class="gm-pill neg">Negative: {{ summarizeGroup(g.negative) }}</span>
+                          <span class="gm-pill par">Else: Partial</span>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-ghost"
-                        (click)="$event.stopPropagation(); toggleExpandCall(g.id)"
-                        [attr.aria-expanded]="expandedCallId() === g.id"
-                      >
-                        {{ expandedCallId() === g.id ? 'Done' : 'Edit' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-icon"
-                        aria-label="Delete call goal"
-                        (click)="$event.stopPropagation(); removeCallGoal(gi)"
-                      >
-                        <app-icon name="trash" [size]="13"></app-icon>
-                      </button>
+                      <div class="gm-row-actions" (click)="$event.stopPropagation()">
+                        <button type="button" class="btn-icon" aria-label="Move goal up" [disabled]="gi === 0" (click)="moveCallGoal(gi, -1)">↑</button>
+                        <button type="button" class="btn-icon" aria-label="Move goal down" [disabled]="gi === draft().call_goals.length - 1" (click)="moveCallGoal(gi, 1)">↓</button>
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          (click)="toggleExpandCall(g.id)"
+                          [attr.aria-expanded]="expandedCallId() === g.id"
+                        >
+                          {{ expandedCallId() === g.id ? 'Done' : 'Edit' }}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-icon"
+                          aria-label="Delete call goal"
+                          (click)="removeCallGoal(gi)"
+                        >
+                          <app-icon name="trash" [size]="13"></app-icon>
+                        </button>
+                      </div>
                     </div>
 
                     @if (expandedCallId() === g.id) {
                       <div class="gm-row-body">
-                        <label class="field">
-                          <span class="field-label">Goal name</span>
-                          <input
-                            class="input"
-                            [ngModel]="g.name"
-                            (ngModelChange)="patchCallGoal(gi, { name: $event })"
-                            placeholder="e.g. PO acceptance & dispatch date"
-                          />
-                        </label>
+                        <div class="gm-edit-top">
+                          <label class="field" style="flex:1; min-width:220px">
+                            <span class="field-label">Goal name</span>
+                            <input
+                              class="input"
+                              [ngModel]="g.name"
+                              (ngModelChange)="patchCallGoal(gi, { name: $event })"
+                              placeholder="e.g. PO acceptance &amp; dispatch date confirmed"
+                            />
+                          </label>
+                          <label class="gm-cond-toggle">
+                            <input type="checkbox" [checked]="g.conditional" (change)="toggleCallConditional(gi)" />
+                            <span>Only check this goal when…</span>
+                          </label>
+                        </div>
+
+                        @if (g.conditional) {
+                          <div class="gm-rule-block">
+                            <div class="gm-rule-head">
+                              <span class="gm-badge-tag info">When</span>
+                              <b>Activate this goal only if</b>
+                              <div class="gm-logic-seg gm-ml-auto">
+                                <button type="button" [class.on]="g.when.logic === 'all'" (click)="setCallGroupLogic(gi, 'when', 'all')">Match ALL</button>
+                                <button type="button" [class.on]="g.when.logic === 'any'" (click)="setCallGroupLogic(gi, 'when', 'any')">Match ANY</button>
+                              </div>
+                              <button type="button" class="btn btn-sm" (click)="addCallCond(gi, 'when')">+ Condition</button>
+                            </div>
+                            @for (c of g.when.conditions; track $index; let ci = $index) {
+                              <div class="gm-cond-wrap">
+                                <div class="gm-cond-row">
+                                  <select class="select" [ngModel]="c.field" (ngModelChange)="patchCallCond(gi, 'when', ci, { field: $event })" aria-label="Activation field">
+                                    @for (grp of fieldGroups(); track grp.group) {
+                                      <optgroup [label]="grp.group">
+                                        @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
+                                      </optgroup>
+                                    }
+                                  </select>
+                                  <select class="select" [ngModel]="c.op" (ngModelChange)="patchCallCond(gi, 'when', ci, { op: $event })" aria-label="Activation operator">
+                                    @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
+                                  </select>
+                                  @if (opNeedsVal(c.op)) {
+                                    <input class="input" [ngModel]="c.value" (ngModelChange)="patchCallCond(gi, 'when', ci, { value: $event })" placeholder="Type or pick value below" aria-label="Activation value" />
+                                  } @else {
+                                    <span class="gm-no-val">No value needed</span>
+                                  }
+                                  <button type="button" class="btn-icon" aria-label="Remove condition" (click)="removeCallCond(gi, 'when', ci)"><app-icon name="close" [size]="12"></app-icon></button>
+                                </div>
+                                @if (opNeedsVal(c.op) && choicesFor(c.field).length) {
+                                  <div class="gm-chip-picker">
+                                    @for (opt of choicesFor(c.field); track opt) {
+                                      <button type="button" class="gm-choice-chip" [class.on]="hasToken(c.value, opt)" (click)="toggleConditionChoice(gi, 'when', ci, opt, c.op)">{{ opt }}</button>
+                                    }
+                                  </div>
+                                }
+                              </div>
+                            }
+                          </div>
+                        }
 
                         <div class="gm-rule-block pos">
                           <div class="gm-rule-head">
-                            <span class="gm-dot pos"></span>
-                            <b>Positive when</b>
-                            <button type="button" class="btn btn-sm btn-ghost gm-ml-auto" (click)="addCallCond(gi, 'positive')">+ Rule</button>
+                            <span class="gm-badge-tag pos">Positive</span>
+                            <b>Mark call Positive when</b>
+                            <div class="gm-logic-seg gm-ml-auto">
+                              <button type="button" [class.on]="g.positive.logic === 'all'" (click)="setCallGroupLogic(gi, 'positive', 'all')">Match ALL</button>
+                              <button type="button" [class.on]="g.positive.logic === 'any'" (click)="setCallGroupLogic(gi, 'positive', 'any')">Match ANY</button>
+                            </div>
+                            <button type="button" class="btn btn-sm" (click)="addCallCond(gi, 'positive')">+ Condition</button>
                           </div>
                           @for (c of g.positive.conditions; track $index; let ci = $index) {
-                            <div class="gm-cond-row">
-                              <select class="select" [ngModel]="c.field" (ngModelChange)="patchCallCond(gi, 'positive', ci, { field: $event })" aria-label="Positive field">
-                                @for (grp of fieldGroups(); track grp.group) {
-                                  <optgroup [label]="grp.group">
-                                    @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
-                                  </optgroup>
+                            <div class="gm-cond-wrap">
+                              <div class="gm-cond-row">
+                                <select class="select" [ngModel]="c.field" (ngModelChange)="patchCallCond(gi, 'positive', ci, { field: $event })" aria-label="Positive field">
+                                  @for (grp of fieldGroups(); track grp.group) {
+                                    <optgroup [label]="grp.group">
+                                      @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
+                                    </optgroup>
+                                  }
+                                </select>
+                                <select class="select" [ngModel]="c.op" (ngModelChange)="patchCallCond(gi, 'positive', ci, { op: $event })" aria-label="Positive operator">
+                                  @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
+                                </select>
+                                @if (opNeedsVal(c.op)) {
+                                  <input class="input" [ngModel]="c.value" (ngModelChange)="patchCallCond(gi, 'positive', ci, { value: $event })" placeholder="Type value or click option" aria-label="Positive value" />
+                                } @else {
+                                  <span class="gm-no-val">No value needed</span>
                                 }
-                              </select>
-                              <select class="select" [ngModel]="c.op" (ngModelChange)="patchCallCond(gi, 'positive', ci, { op: $event })" aria-label="Positive operator">
-                                @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
-                              </select>
-                              @if (opNeedsVal(c.op)) {
-                                <input class="input" [ngModel]="c.value" (ngModelChange)="patchCallCond(gi, 'positive', ci, { value: $event })" [attr.list]="'gm-opts-' + sanitizeId(c.field)" placeholder="Value" aria-label="Positive value" />
-                              } @else {
-                                <span class="gm-no-val">—</span>
+                                <button type="button" class="btn-icon" aria-label="Remove condition" (click)="removeCallCond(gi, 'positive', ci)"><app-icon name="close" [size]="12"></app-icon></button>
+                              </div>
+                              @if (opNeedsVal(c.op) && choicesFor(c.field).length) {
+                                <div class="gm-chip-picker">
+                                  @for (opt of choicesFor(c.field); track opt) {
+                                    <button type="button" class="gm-choice-chip" [class.on]="hasToken(c.value, opt)" (click)="toggleConditionChoice(gi, 'positive', ci, opt, c.op)">{{ opt }}</button>
+                                  }
+                                </div>
                               }
-                              <button type="button" class="btn-icon" aria-label="Remove rule" (click)="removeCallCond(gi, 'positive', ci)"><app-icon name="close" [size]="12"></app-icon></button>
                             </div>
                           }
                         </div>
 
                         <div class="gm-rule-block neg">
                           <div class="gm-rule-head">
-                            <span class="gm-dot neg"></span>
-                            <b>Negative when</b>
-                            <button type="button" class="btn btn-sm btn-ghost gm-ml-auto" (click)="addCallCond(gi, 'negative')">+ Rule</button>
+                            <span class="gm-badge-tag neg">Negative</span>
+                            <b>Mark call Negative when</b>
+                            <div class="gm-logic-seg gm-ml-auto">
+                              <button type="button" [class.on]="g.negative.logic === 'all'" (click)="setCallGroupLogic(gi, 'negative', 'all')">Match ALL</button>
+                              <button type="button" [class.on]="g.negative.logic === 'any'" (click)="setCallGroupLogic(gi, 'negative', 'any')">Match ANY</button>
+                            </div>
+                            <button type="button" class="btn btn-sm" (click)="addCallCond(gi, 'negative')">+ Condition</button>
                           </div>
                           @for (c of g.negative.conditions; track $index; let ci = $index) {
-                            <div class="gm-cond-row">
-                              <select class="select" [ngModel]="c.field" (ngModelChange)="patchCallCond(gi, 'negative', ci, { field: $event })" aria-label="Negative field">
-                                @for (grp of fieldGroups(); track grp.group) {
-                                  <optgroup [label]="grp.group">
-                                    @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
-                                  </optgroup>
+                            <div class="gm-cond-wrap">
+                              <div class="gm-cond-row">
+                                <select class="select" [ngModel]="c.field" (ngModelChange)="patchCallCond(gi, 'negative', ci, { field: $event })" aria-label="Negative field">
+                                  @for (grp of fieldGroups(); track grp.group) {
+                                    <optgroup [label]="grp.group">
+                                      @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
+                                    </optgroup>
+                                  }
+                                </select>
+                                <select class="select" [ngModel]="c.op" (ngModelChange)="patchCallCond(gi, 'negative', ci, { op: $event })" aria-label="Negative operator">
+                                  @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
+                                </select>
+                                @if (opNeedsVal(c.op)) {
+                                  <input class="input" [ngModel]="c.value" (ngModelChange)="patchCallCond(gi, 'negative', ci, { value: $event })" placeholder="Type value or click option" aria-label="Negative value" />
+                                } @else {
+                                  <span class="gm-no-val">No value needed</span>
                                 }
-                              </select>
-                              <select class="select" [ngModel]="c.op" (ngModelChange)="patchCallCond(gi, 'negative', ci, { op: $event })" aria-label="Negative operator">
-                                @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
-                              </select>
-                              @if (opNeedsVal(c.op)) {
-                                <input class="input" [ngModel]="c.value" (ngModelChange)="patchCallCond(gi, 'negative', ci, { value: $event })" [attr.list]="'gm-opts-' + sanitizeId(c.field)" placeholder="Value" aria-label="Negative value" />
-                              } @else {
-                                <span class="gm-no-val">—</span>
+                                <button type="button" class="btn-icon" aria-label="Remove condition" (click)="removeCallCond(gi, 'negative', ci)"><app-icon name="close" [size]="12"></app-icon></button>
+                              </div>
+                              @if (opNeedsVal(c.op) && choicesFor(c.field).length) {
+                                <div class="gm-chip-picker">
+                                  @for (opt of choicesFor(c.field); track opt) {
+                                    <button type="button" class="gm-choice-chip" [class.on]="hasToken(c.value, opt)" (click)="toggleConditionChoice(gi, 'negative', ci, opt, c.op)">{{ opt }}</button>
+                                  }
+                                </div>
                               }
-                              <button type="button" class="btn-icon" aria-label="Remove rule" (click)="removeCallCond(gi, 'negative', ci)"><app-icon name="close" [size]="12"></app-icon></button>
                             </div>
                           }
                         </div>
 
-                        <div class="gm-else-line">Otherwise → <b>Partial</b></div>
-
-                        <details class="gm-adv">
-                          <summary>Advanced settings</summary>
-                          <div class="gm-adv-body">
-                            <div class="gm-adv-row">
-                              <label class="field">
-                                <span class="field-label">Positive match</span>
-                                <select class="select" [ngModel]="g.positive.logic" (ngModelChange)="setCallGroupLogic(gi, 'positive', $event)">
-                                  <option value="all">Match ALL rules (AND)</option>
-                                  <option value="any">Match ANY rule (OR)</option>
-                                </select>
-                              </label>
-                              <label class="field">
-                                <span class="field-label">Negative match</span>
-                                <select class="select" [ngModel]="g.negative.logic" (ngModelChange)="setCallGroupLogic(gi, 'negative', $event)">
-                                  <option value="any">Match ANY rule (OR)</option>
-                                  <option value="all">Match ALL rules (AND)</option>
-                                </select>
-                              </label>
-                            </div>
-
-                            <label class="gm-chk">
-                              <input type="checkbox" [checked]="g.conditional" (change)="toggleCallConditional(gi)" />
-                              <span>Only evaluate this goal when a condition holds</span>
-                            </label>
-
-                            @if (g.conditional) {
-                              <div class="gm-rule-block">
-                                <div class="gm-rule-head">
-                                  <b>Activate when</b>
-                                  <select class="select gm-mini-sel" [ngModel]="g.when.logic" (ngModelChange)="setCallGroupLogic(gi, 'when', $event)">
-                                    <option value="all">ALL</option>
-                                    <option value="any">ANY</option>
-                                  </select>
-                                  <button type="button" class="btn btn-sm btn-ghost gm-ml-auto" (click)="addCallCond(gi, 'when')">+ Rule</button>
-                                </div>
-                                @for (c of g.when.conditions; track $index; let ci = $index) {
-                                  <div class="gm-cond-row">
-                                    <select class="select" [ngModel]="c.field" (ngModelChange)="patchCallCond(gi, 'when', ci, { field: $event })" aria-label="Activation field">
-                                      @for (grp of fieldGroups(); track grp.group) {
-                                        <optgroup [label]="grp.group">
-                                          @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
-                                        </optgroup>
-                                      }
-                                    </select>
-                                    <select class="select" [ngModel]="c.op" (ngModelChange)="patchCallCond(gi, 'when', ci, { op: $event })" aria-label="Activation operator">
-                                      @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
-                                    </select>
-                                    @if (opNeedsVal(c.op)) {
-                                      <input class="input" [ngModel]="c.value" (ngModelChange)="patchCallCond(gi, 'when', ci, { value: $event })" [attr.list]="'gm-opts-' + sanitizeId(c.field)" placeholder="Value" aria-label="Activation value" />
-                                    } @else {
-                                      <span class="gm-no-val">—</span>
-                                    }
-                                    <button type="button" class="btn-icon" aria-label="Remove rule" (click)="removeCallCond(gi, 'when', ci)"><app-icon name="close" [size]="12"></app-icon></button>
-                                  </div>
-                                }
-                              </div>
-                            }
-
-                            <div class="gm-order-row">
-                              <button type="button" class="btn btn-sm" [disabled]="gi === 0" (click)="moveCallGoal(gi, -1)">Move up</button>
-                              <button type="button" class="btn btn-sm" [disabled]="gi === draft().call_goals.length - 1" (click)="moveCallGoal(gi, 1)">Move down</button>
-                            </div>
-                          </div>
-                        </details>
+                        <div class="gm-else-banner">
+                          <span class="gm-badge-tag par">Else · Partial</span>
+                          <span>If neither Positive nor Negative conditions match, the call automatically scores <b>Partial</b>.</span>
+                        </div>
                       </div>
                     }
                   </section>
                 } @empty {
-                  <div class="empty-sub">No call goals yet. Click "+ Add goal" to create one.</div>
+                  <div class="empty-sub">No call goals defined yet. Click “+ New goal” or choose a starter from “Use template”.</div>
                 }
               </div>
 
-              @for (f of fieldOptions(); track f.value) {
-                @if (f.options?.length) {
-                  <datalist [id]="'gm-opts-' + sanitizeId(f.value)">
-                    @for (opt of f.options; track opt) { <option [value]="opt"></option> }
-                  </datalist>
-                }
-              }
-
-              <details class="gm-adv">
-                <summary>Advanced: Rollup &amp; Test Simulator</summary>
-                <div class="gm-adv-body">
-                  <div class="gm-adv-row">
-                    <label class="field">
-                      <span class="field-label">Multiple goals rollup</span>
-                      <select class="select" [ngModel]="draft().call_rollup" (ngModelChange)="setRollup($event)">
-                        <option value="all_positive">All active positive (else Partial)</option>
-                        <option value="any_positive">Any active positive (no negative)</option>
-                        <option value="majority">Majority positive</option>
-                      </select>
-                    </label>
-                    <div class="field" style="align-self:end">
-                      <button type="button" class="btn btn-sm" (click)="resetDefaults()">Reset to agent defaults</button>
-                    </div>
-                  </div>
-
-                  <div class="gm-sim-head">
-                    <b>Test sample call</b>
-                    <div class="gm-sim-presets">
-                      <button type="button" class="btn btn-sm" (click)="loadSimPreset('positive')">Sample Positive</button>
-                      <button type="button" class="btn btn-sm" (click)="loadSimPreset('partial')">Sample Partial</button>
-                      <button type="button" class="btn btn-sm" (click)="loadSimPreset('negative')">Sample Negative</button>
-                    </div>
-                    <span class="tag gm-ml-auto" [class.ok]="simCallResult().overall === 'positive'" [class.bad]="simCallResult().overall === 'negative'" [class.warn]="simCallResult().overall === 'partial'">
-                      Rollup: {{ simCallResult().overall ? simCallResult().overall!.toUpperCase() : 'NONE' }}
-                    </span>
-                  </div>
-
-                  <div class="gm-sim-inputs">
-                    @for (sf of simEditableFields(); track sf.key) {
-                      <label class="field">
-                        <span class="field-label mono">{{ sf.key }}</span>
-                        @if (sf.options?.length) {
-                          <select class="select" [ngModel]="simValue(sf.key)" (ngModelChange)="setSimValue(sf.key, $event)">
-                            <option value="">(empty)</option>
-                            @for (opt of sf.options; track opt) { <option [value]="opt">{{ opt }}</option> }
-                          </select>
-                        } @else if (sf.type === 'boolean') {
-                          <select class="select" [ngModel]="simValue(sf.key)" (ngModelChange)="setSimValue(sf.key, $event)">
-                            <option value="true">true</option>
-                            <option value="false">false</option>
-                          </select>
-                        } @else {
-                          <input class="input mono" [type]="sf.type === 'number' ? 'number' : 'text'" [ngModel]="simValue(sf.key)" (ngModelChange)="setSimValue(sf.key, $event)" />
-                        }
-                      </label>
-                    }
-                  </div>
-
-                  <div class="gm-sim-traces">
-                    @for (item of simCallResult().goals; track item.id) {
-                      <div class="gm-sim-row">
-                        <span class="tag" [class.ok]="item.outcome === 'positive'" [class.bad]="item.outcome === 'negative'" [class.warn]="item.outcome === 'partial'">{{ item.outcome }}</span>
-                        <b>{{ item.name }}</b>
+              <!-- Interactive Sample Tester -->
+              <div class="gm-sim-drawer">
+                <button type="button" class="gm-sim-toggle" (click)="simDrawerOpen.set(!simDrawerOpen())" [attr.aria-expanded]="simDrawerOpen()">
+                  <span>Test goal rules against a sample call</span>
+                  <span class="tag" [class.ok]="simCallResult().overall === 'positive'" [class.bad]="simCallResult().overall === 'negative'" [class.warn]="simCallResult().overall === 'partial'">
+                    Result: {{ simCallResult().overall ? simCallResult().overall!.toUpperCase() : 'NONE' }}
+                  </span>
+                  <span class="gm-sim-chevron">{{ simDrawerOpen() ? '▾' : '▸' }}</span>
+                </button>
+                @if (simDrawerOpen()) {
+                  <div class="gm-sim-body">
+                    <div class="gm-sim-head">
+                      <b>Load sample outcome:</b>
+                      <div class="gm-sim-presets">
+                        <button type="button" class="btn btn-sm" (click)="loadSimPreset('positive')">Sample Positive</button>
+                        <button type="button" class="btn btn-sm" (click)="loadSimPreset('partial')">Sample Partial</button>
+                        <button type="button" class="btn btn-sm" (click)="loadSimPreset('negative')">Sample Negative</button>
                       </div>
-                    }
+                    </div>
+
+                    <div class="gm-sim-inputs">
+                      @for (sf of simEditableFields(); track sf.key) {
+                        <label class="field">
+                          <span class="field-label mono">{{ sf.key }}</span>
+                          @if (sf.options?.length) {
+                            <select class="select" [ngModel]="simValue(sf.key)" (ngModelChange)="setSimValue(sf.key, $event)">
+                              <option value="">(empty)</option>
+                              @for (opt of sf.options; track opt) { <option [value]="opt">{{ opt }}</option> }
+                            </select>
+                          } @else if (sf.type === 'boolean') {
+                            <select class="select" [ngModel]="simValue(sf.key)" (ngModelChange)="setSimValue(sf.key, $event)">
+                              <option value="true">true</option>
+                              <option value="false">false</option>
+                            </select>
+                          } @else {
+                            <input class="input mono" [type]="sf.type === 'number' ? 'number' : 'text'" [ngModel]="simValue(sf.key)" (ngModelChange)="setSimValue(sf.key, $event)" />
+                          }
+                        </label>
+                      }
+                    </div>
+
+                    <div class="gm-sim-traces">
+                      @for (item of simCallResult().goals; track item.id) {
+                        <div class="gm-sim-row">
+                          <span class="tag" [class.ok]="item.outcome === 'positive'" [class.bad]="item.outcome === 'negative'" [class.warn]="item.outcome === 'partial'">{{ item.outcome }}</span>
+                          <b>{{ item.name }}</b>
+                        </div>
+                      }
+                    </div>
                   </div>
-                </div>
-              </details>
+                }
+              </div>
             } @else {
               <div class="gm-list">
                 @for (cg of draft().campaign_goals; track cg.id; let ci = $index) {
                   <section class="gm-row-card" [class.off]="!cg.enabled" [class.open]="expandedCampId() === cg.id">
                     <div class="gm-row-head" (click)="toggleExpandCamp(cg.id)">
-                      <label class="switch" (click)="$event.stopPropagation()" title="Enable campaign goal">
+                      <label class="switch" (click)="$event.stopPropagation()" title="Enable campaign target">
                         <input
                           type="checkbox"
                           [checked]="cg.enabled"
@@ -355,182 +389,197 @@ interface DrySampleRow {
                         <i></i>
                       </label>
                       <div class="gm-row-copy">
-                        <b>{{ cg.name || 'Untitled campaign goal' }}</b>
-                        <small>
-                          {{ cg.aggregation.toUpperCase() }}({{ cg.field === '__call_goal_positive__' ? 'positive_calls' : cg.field }}) · Target {{ cg.target.toLocaleString('en-US') }} {{ cg.unit }}
-                        </small>
+                        <div class="gm-row-title-line">
+                          <b>{{ cg.name || 'Untitled campaign target' }}</b>
+                          <span class="tag info" style="font-size:10.5px">{{ cg.kind === 'extrema' ? 'Top contributor' : 'KPI Target' }}</span>
+                        </div>
+                        <div class="gm-summary-pills">
+                          <span class="gm-pill">{{ cg.aggregation.toUpperCase() }}({{ cg.field === '__call_goal_positive__' ? 'positive_calls' : cg.field }})</span>
+                          <span class="gm-pill pos">Target: {{ cg.target.toLocaleString('en-US') }} {{ cg.unit }}</span>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-ghost"
-                        (click)="$event.stopPropagation(); toggleExpandCamp(cg.id)"
-                        [attr.aria-expanded]="expandedCampId() === cg.id"
-                      >
-                        {{ expandedCampId() === cg.id ? 'Done' : 'Edit' }}
-                      </button>
-                      <button
-                        type="button"
-                        class="btn-icon"
-                        aria-label="Delete campaign goal"
-                        (click)="$event.stopPropagation(); removeCampaignGoal(ci)"
-                      >
-                        <app-icon name="trash" [size]="13"></app-icon>
-                      </button>
+                      <div class="gm-row-actions" (click)="$event.stopPropagation()">
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          (click)="toggleExpandCamp(cg.id)"
+                          [attr.aria-expanded]="expandedCampId() === cg.id"
+                        >
+                          {{ expandedCampId() === cg.id ? 'Done' : 'Edit' }}
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-icon"
+                          aria-label="Delete campaign target"
+                          (click)="removeCampaignGoal(ci)"
+                        >
+                          <app-icon name="trash" [size]="13"></app-icon>
+                        </button>
+                      </div>
                     </div>
 
                     @if (expandedCampId() === cg.id) {
                       <div class="gm-row-body">
-                        <div class="gm-cmp-grid">
-                          <label class="field gm-span-2">
-                            <span class="field-label">Goal name</span>
+                        <div class="gm-edit-top">
+                          <label class="field" style="flex:1; min-width:220px">
+                            <span class="field-label">Target name</span>
                             <input class="input" [ngModel]="cg.name" (ngModelChange)="patchCampaignGoal(ci, { name: $event })" placeholder="e.g. Packaging demand fulfilled" />
                           </label>
+                          <div class="field">
+                            <span class="field-label">Goal style</span>
+                            <div class="seg" role="group" aria-label="Campaign goal style">
+                              <button type="button" [class.on]="cg.kind === 'target'" (click)="patchCampaignGoal(ci, { kind: 'target' })">KPI Target</button>
+                              <button type="button" [class.on]="cg.kind === 'extrema'" (click)="patchCampaignGoal(ci, { kind: 'extrema' })">Top contributor</button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="gm-cmp-grid">
                           <label class="field">
-                            <span class="field-label">Type</span>
-                            <select class="select" [ngModel]="cg.kind" (ngModelChange)="patchCampaignGoal(ci, { kind: $event })">
-                              <option value="target">Cumulative Target</option>
-                              <option value="extrema">Top / Min Contributor</option>
-                            </select>
-                          </label>
-                          <label class="field">
-                            <span class="field-label">Aggregate</span>
+                            <span class="field-label">How to measure</span>
                             <select class="select" [ngModel]="cg.aggregation" (ngModelChange)="patchCampaignGoal(ci, { aggregation: $event })">
                               @for (a of aggs; track a.value) { <option [value]="a.value">{{ a.label }}</option> }
                             </select>
                           </label>
-                          <label class="field gm-span-2">
-                            <span class="field-label">Output field</span>
+                          <label class="field">
+                            <span class="field-label">Measured field</span>
                             <select class="select" [ngModel]="cg.field" (ngModelChange)="patchCampaignGoal(ci, { field: $event })">
                               <option value="__call_goal_positive__">Positive Call Goals (calls)</option>
                               @for (f of campaignFieldOptions(); track f.value) { <option [value]="f.value">{{ f.label }}</option> }
                             </select>
                           </label>
                           <label class="field">
-                            <span class="field-label">Target</span>
+                            <span class="field-label">Goal target</span>
                             <input class="input mono" type="number" [ngModel]="cg.target" (ngModelChange)="onTargetChange(ci, +$event || 0)" />
                           </label>
                           <label class="field">
-                            <span class="field-label">Unit</span>
-                            <input class="input" [ngModel]="cg.unit" (ngModelChange)="patchCampaignGoal(ci, { unit: $event })" placeholder="units" />
+                            <span class="field-label">Unit label</span>
+                            <input class="input" [ngModel]="cg.unit" (ngModelChange)="patchCampaignGoal(ci, { unit: $event })" placeholder="calls, pcs, or %" />
                           </label>
                         </div>
 
-                        <details class="gm-adv">
-                          <summary>Advanced settings</summary>
-                          <div class="gm-adv-body">
-                            <div class="gm-adv-row">
-                              <div class="field">
-                                <span class="field-label" style="color:var(--ds-success-fg)">Positive when</span>
-                                <div class="gm-num-pair">
-                                  <select class="select" [ngModel]="cg.positive_op" (ngModelChange)="patchCampaignGoal(ci, { positive_op: $event })">
-                                    @for (op of numOps; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
-                                  </select>
-                                  <input class="input mono" type="number" [ngModel]="cg.positive_value" (ngModelChange)="patchCampaignGoal(ci, { positive_value: +$event || 0 })" />
-                                </div>
-                              </div>
-                              <div class="field">
-                                <span class="field-label" style="color:var(--ds-danger-fg)">Negative when</span>
-                                <div class="gm-num-pair">
-                                  <select class="select" [ngModel]="cg.negative_op" (ngModelChange)="patchCampaignGoal(ci, { negative_op: $event })">
-                                    @for (op of numOps; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
-                                  </select>
-                                  <input class="input mono" type="number" [ngModel]="cg.negative_value" (ngModelChange)="patchCampaignGoal(ci, { negative_value: +$event || 0 })" />
-                                </div>
-                              </div>
+                        <div class="gm-thresh-grid">
+                          <div class="gm-rule-block pos">
+                            <div class="gm-rule-head">
+                              <span class="gm-badge-tag pos">Green · On track</span>
                             </div>
+                            <div class="gm-num-pair">
+                              <select class="select" [ngModel]="cg.positive_op" (ngModelChange)="patchCampaignGoal(ci, { positive_op: $event })">
+                                @for (op of numOps; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
+                              </select>
+                              <input class="input mono" type="number" [ngModel]="cg.positive_value" (ngModelChange)="patchCampaignGoal(ci, { positive_value: +$event || 0 })" />
+                            </div>
+                          </div>
+                          <div class="gm-rule-block neg">
+                            <div class="gm-rule-head">
+                              <span class="gm-badge-tag neg">Red · At risk</span>
+                            </div>
+                            <div class="gm-num-pair">
+                              <select class="select" [ngModel]="cg.negative_op" (ngModelChange)="patchCampaignGoal(ci, { negative_op: $event })">
+                                @for (op of numOps; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
+                              </select>
+                              <input class="input mono" type="number" [ngModel]="cg.negative_value" (ngModelChange)="patchCampaignGoal(ci, { negative_value: +$event || 0 })" />
+                            </div>
+                          </div>
+                        </div>
 
-                            <label class="field">
-                              <span class="field-label">Group contributor by</span>
-                              <input class="input mono" [ngModel]="cg.group_by" (ngModelChange)="patchCampaignGoal(ci, { group_by: $event })" placeholder="caller_name" />
-                            </label>
+                        <div class="gm-edit-top">
+                          <label class="field" style="flex:1; min-width:180px">
+                            <span class="field-label">Group leaderboard by</span>
+                            <input class="input mono" [ngModel]="cg.group_by" (ngModelChange)="patchCampaignGoal(ci, { group_by: $event })" placeholder="caller_name" />
+                          </label>
+                          <label class="gm-cond-toggle">
+                            <input type="checkbox" [checked]="cg.conditional" (change)="toggleCampaignFilter(ci)" />
+                            <span>Only include matching calls…</span>
+                          </label>
+                        </div>
 
-                            <label class="gm-chk">
-                              <input type="checkbox" [checked]="cg.conditional" (change)="toggleCampaignFilter(ci)" />
-                              <span>Filter included calls</span>
-                            </label>
-
-                            @if (cg.conditional) {
-                              <div class="gm-rule-block">
-                                <div class="gm-rule-head">
-                                  <b>Include calls where</b>
-                                  <select class="select gm-mini-sel" [ngModel]="cg.filter.logic" (ngModelChange)="setCampaignFilterLogic(ci, $event)">
-                                    <option value="all">ALL</option>
-                                    <option value="any">ANY</option>
-                                  </select>
-                                  <button type="button" class="btn btn-sm btn-ghost gm-ml-auto" (click)="addCampaignCond(ci)">+ Rule</button>
-                                </div>
-                                @for (fc of cg.filter.conditions; track $index; let fi = $index) {
-                                  <div class="gm-cond-row">
-                                    <select class="select" [ngModel]="fc.field" (ngModelChange)="patchCampaignCond(ci, fi, { field: $event })" aria-label="Filter field">
-                                      @for (grp of fieldGroups(); track grp.group) {
-                                        <optgroup [label]="grp.group">
-                                          @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
-                                        </optgroup>
-                                      }
-                                    </select>
-                                    <select class="select" [ngModel]="fc.op" (ngModelChange)="patchCampaignCond(ci, fi, { op: $event })" aria-label="Filter operator">
-                                      @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
-                                    </select>
-                                    @if (opNeedsVal(fc.op)) {
-                                      <input class="input" [ngModel]="fc.value" (ngModelChange)="patchCampaignCond(ci, fi, { value: $event })" placeholder="Value" aria-label="Filter value" />
-                                    } @else {
-                                      <span class="gm-no-val">—</span>
-                                    }
-                                    <button type="button" class="btn-icon" aria-label="Remove filter rule" (click)="removeCampaignCond(ci, fi)"><app-icon name="close" [size]="12"></app-icon></button>
-                                  </div>
+                        @if (cg.conditional) {
+                          <div class="gm-rule-block">
+                            <div class="gm-rule-head">
+                              <span class="gm-badge-tag info">Filter</span>
+                              <b>Include calls matching</b>
+                              <div class="gm-logic-seg gm-ml-auto">
+                                <button type="button" [class.on]="cg.filter.logic === 'all'" (click)="setCampaignFilterLogic(ci, 'all')">ALL</button>
+                                <button type="button" [class.on]="cg.filter.logic === 'any'" (click)="setCampaignFilterLogic(ci, 'any')">ANY</button>
+                              </div>
+                              <button type="button" class="btn btn-sm" (click)="addCampaignCond(ci)">+ Rule</button>
+                            </div>
+                            @for (fc of cg.filter.conditions; track $index; let fi = $index) {
+                              <div class="gm-cond-row">
+                                <select class="select" [ngModel]="fc.field" (ngModelChange)="patchCampaignCond(ci, fi, { field: $event })" aria-label="Filter field">
+                                  @for (grp of fieldGroups(); track grp.group) {
+                                    <optgroup [label]="grp.group">
+                                      @for (f of grp.items; track f.value) { <option [value]="f.value">{{ f.label }}</option> }
+                                    </optgroup>
+                                  }
+                                </select>
+                                <select class="select" [ngModel]="fc.op" (ngModelChange)="patchCampaignCond(ci, fi, { op: $event })" aria-label="Filter operator">
+                                  @for (op of operators; track op.value) { <option [value]="op.value">{{ op.label }}</option> }
+                                </select>
+                                @if (opNeedsVal(fc.op)) {
+                                  <input class="input" [ngModel]="fc.value" (ngModelChange)="patchCampaignCond(ci, fi, { value: $event })" placeholder="Value" aria-label="Filter value" />
+                                } @else {
+                                  <span class="gm-no-val">No value needed</span>
                                 }
+                                <button type="button" class="btn-icon" aria-label="Remove filter rule" (click)="removeCampaignCond(ci, fi)"><app-icon name="close" [size]="12"></app-icon></button>
                               </div>
                             }
                           </div>
-                        </details>
+                        }
                       </div>
                     }
                   </section>
                 } @empty {
-                  <div class="empty-sub">No campaign goals yet.</div>
+                  <div class="empty-sub">No campaign targets yet. Click “+ New target” above.</div>
                 }
               </div>
 
-              <details class="gm-adv">
-                <summary>Advanced: Cumulative Dry-Run Preview</summary>
-                <div class="gm-adv-body">
-                  <div class="gm-sim-inputs">
-                    @for (s of cmpSimRows(); track s.caller_name; let si = $index) {
-                      <label class="field">
-                        <span class="field-label">{{ s.caller_name }}</span>
-                        <input
-                          class="input mono"
-                          type="number"
-                          min="0"
-                          [ngModel]="hasRowsSchema() ? s.committed_qty : s.accepted_po_count"
-                          (ngModelChange)="setCmpSimQty(si, +$event || 0)"
-                        />
-                      </label>
-                    }
+              <div class="gm-sim-drawer">
+                <button type="button" class="gm-sim-toggle" (click)="cmpDrawerOpen.set(!cmpDrawerOpen())" [attr.aria-expanded]="cmpDrawerOpen()">
+                  <span>Preview campaign rollup across sample calls</span>
+                  <span class="gm-sim-chevron">{{ cmpDrawerOpen() ? '▾' : '▸' }}</span>
+                </button>
+                @if (cmpDrawerOpen()) {
+                  <div class="gm-sim-body">
+                    <div class="gm-sim-inputs">
+                      @for (s of cmpSimRows(); track s.caller_name; let si = $index) {
+                        <label class="field">
+                          <span class="field-label">{{ s.caller_name }}</span>
+                          <input
+                            class="input mono"
+                            type="number"
+                            min="0"
+                            [ngModel]="hasRowsSchema() ? s.committed_qty : s.accepted_po_count"
+                            (ngModelChange)="setCmpSimQty(si, +$event || 0)"
+                          />
+                        </label>
+                      }
+                    </div>
+                    <div class="gm-sim-traces">
+                      @for (res of simCampaignResult(); track res.id) {
+                        <div class="gm-sim-row">
+                          <span class="tag" [class.ok]="res.outcome === 'positive'" [class.bad]="res.outcome === 'negative'" [class.warn]="res.outcome === 'partial'">{{ res.outcome.toUpperCase() }}</span>
+                          <b>{{ res.name }}</b>
+                          <span class="mono gm-ml-auto">
+                            @if (res.kind === 'extrema' && res.leader) {
+                              {{ res.leader.name }} ({{ res.leader.value.toLocaleString('en-US') }} {{ res.unit }})
+                            } @else {
+                              {{ res.current_value.toLocaleString('en-US') }} / {{ res.target.toLocaleString('en-US') }} {{ res.unit }}
+                            }
+                          </span>
+                        </div>
+                      }
+                    </div>
                   </div>
-                  <div class="gm-sim-traces">
-                    @for (res of simCampaignResult(); track res.id) {
-                      <div class="gm-sim-row">
-                        <span class="tag" [class.ok]="res.outcome === 'positive'" [class.bad]="res.outcome === 'negative'" [class.warn]="res.outcome === 'partial'">{{ res.outcome.toUpperCase() }}</span>
-                        <b>{{ res.name }}</b>
-                        <span class="mono gm-ml-auto">
-                          @if (res.kind === 'extrema' && res.leader) {
-                            {{ res.leader.name }} ({{ res.leader.value.toLocaleString('en-US') }} {{ res.unit }})
-                          } @else {
-                            {{ res.current_value.toLocaleString('en-US') }} / {{ res.target.toLocaleString('en-US') }} {{ res.unit }}
-                          }
-                        </span>
-                      </div>
-                    }
-                  </div>
-                </div>
-              </details>
+                }
+              </div>
             }
           </div>
 
           <div class="modal-foot gm-foot">
             <span class="row-sub">
-              {{ enabledCallCount() }} call · {{ enabledCampaignCount() }} campaign active
+              {{ enabledCallCount() }} call goal{{ enabledCallCount() === 1 ? '' : 's' }} · {{ enabledCampaignCount() }} campaign target{{ enabledCampaignCount() === 1 ? '' : 's' }} active
             </span>
             <span class="gm-ml-auto"></span>
             <button type="button" class="btn" (click)="close.emit()">Cancel</button>
@@ -541,56 +590,74 @@ interface DrySampleRow {
     }
   `,
   styles: [`
-    .gm-modal { width: min(680px, 100%); max-width: none; }
+    .gm-modal { width: min(820px, 94vw); max-width: none; }
     .gm-head-copy { min-width: 0; }
-    .gm-title { display: inline-flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    .gm-tabs-bar { padding: 8px 18px 10px; border-bottom: 1px solid var(--ds-border-subtle); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .gm-title { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .gm-head-ico { width: 28px; height: 28px; border-radius: 8px; background: var(--ds-accent-soft); color: var(--ds-accent-fg); display: grid; place-items: center; }
+    .gm-tabs-bar { padding: 10px 18px 12px; border-bottom: 1px solid var(--ds-border-subtle); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .gm-ml-auto { margin-left: auto; }
-    .gm-add-group { display: inline-flex; gap: 6px; }
-    .gm-body { display: grid; gap: 10px; align-content: start; min-width: 0; }
-    .gm-list { display: grid; gap: 8px; }
-    .gm-row-card { border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface); overflow: hidden; }
-    .gm-row-card.open { border-color: var(--ds-border-strong); }
-    .gm-row-card.off { opacity: .6; }
-    .gm-row-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; }
+    .gm-add-group { display: inline-flex; gap: 8px; align-items: center; }
+    .gm-body { display: grid; gap: 12px; align-content: start; min-width: 0; min-height: 240px; }
+    .gm-rollup-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); }
+    .gm-rollup-copy { display: grid; gap: 2px; }
+    .gm-rollup-copy b { font-size: 12.5px; }
+    .gm-rollup-copy small { font-size: 11.5px; color: var(--ds-text-muted); }
+    .gm-list { display: grid; gap: 10px; }
+    .gm-row-card { border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface); overflow: hidden; transition: border-color .14s ease, box-shadow .14s ease; }
+    .gm-row-card.open { border-color: var(--ds-accent); box-shadow: 0 0 0 2px var(--ds-accent-soft); }
+    .gm-row-card.off { opacity: .62; }
+    .gm-row-head { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; cursor: pointer; }
     .gm-row-head:hover { background: var(--ds-hover); }
-    .gm-row-copy { flex: 1; min-width: 0; display: grid; gap: 1px; }
-    .gm-row-copy b { font-size: 13px; color: var(--ds-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .gm-row-copy small { font-size: 11.5px; color: var(--ds-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .gm-row-body { padding: 0 12px 12px; border-top: 1px solid var(--ds-border-subtle); display: grid; gap: 10px; padding-top: 10px; }
-    .gm-rule-block { border: 1px solid var(--ds-border); border-radius: 8px; padding: 8px 10px; background: var(--ds-surface-sunken); display: grid; gap: 6px; }
+    .gm-row-copy { flex: 1; min-width: 0; display: grid; gap: 6px; }
+    .gm-row-title-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+    .gm-row-title-line b { font-size: 13.5px; color: var(--ds-text); }
+    .gm-summary-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+    .gm-pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); color: var(--ds-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .gm-pill.pos { background: var(--ds-success-bg); border-color: var(--ds-success-border); color: var(--ds-success-fg); }
+    .gm-pill.neg { background: var(--ds-danger-bg); border-color: var(--ds-danger-border); color: var(--ds-danger-fg); }
+    .gm-pill.par { background: var(--ds-warning-bg); border-color: var(--ds-warning-border); color: var(--ds-warning-fg); }
+    .gm-row-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+    .gm-row-body { padding: 12px 14px 14px; border-top: 1px solid var(--ds-border-subtle); display: grid; gap: 12px; background: var(--ds-surface-sunken); }
+    .gm-edit-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .gm-cond-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 500; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--ds-border); background: var(--ds-surface); cursor: pointer; }
+    .gm-cond-toggle input { accent-color: var(--ds-accent); }
+    .gm-rule-block { border: 1px solid var(--ds-border); border-radius: 10px; padding: 10px 12px; background: var(--ds-surface); display: grid; gap: 8px; }
     .gm-rule-block.pos { border-left: 3px solid var(--ds-success); }
     .gm-rule-block.neg { border-left: 3px solid var(--ds-danger); }
-    .gm-rule-head { display: flex; align-items: center; gap: 7px; font-size: 12px; }
-    .gm-dot { width: 7px; height: 7px; border-radius: 50%; }
-    .gm-dot.pos { background: var(--ds-success); }
-    .gm-dot.neg { background: var(--ds-danger); }
-    .gm-cond-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .9fr) minmax(0, 1.1fr) 26px; gap: 6px; align-items: center; }
-    .gm-cond-row .select, .gm-cond-row .input { min-height: 30px; font-size: 12px; padding: 3px 8px; min-width: 0; }
-    .gm-no-val { text-align: center; color: var(--ds-text-muted); font-size: 12px; }
-    .gm-else-line { font-size: 11.5px; color: var(--ds-text-muted); }
-    .gm-adv { border: 1px solid var(--ds-border); border-radius: 9px; background: var(--ds-surface-sunken); padding: 7px 10px; }
-    .gm-adv > summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ds-text-muted); list-style: none; display: flex; align-items: center; justify-content: space-between; }
-    .gm-adv > summary::after { content: '▸'; font-size: 11px; }
-    .gm-adv[open] > summary::after { content: '▾'; }
-    .gm-adv-body { display: grid; gap: 10px; padding-top: 10px; }
-    .gm-adv-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .gm-mini-sel { min-height: 24px; padding: 2px 22px 2px 6px; font-size: 11px; width: auto; }
-    .gm-chk { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }
-    .gm-chk input { accent-color: var(--ds-accent); }
-    .gm-order-row { display: flex; gap: 6px; }
-    .gm-cmp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .gm-span-2 { grid-column: span 2; }
-    .gm-num-pair { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 5px; }
-    .gm-sim-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
-    .gm-sim-presets { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-    .gm-sim-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
-    .gm-sim-traces { display: grid; gap: 5px; }
-    .gm-sim-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; padding: 6px 8px; border-radius: 7px; background: var(--ds-surface); border: 1px solid var(--ds-border); }
+    .gm-rule-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+    .gm-badge-tag { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 7px; border-radius: 999px; }
+    .gm-badge-tag.pos { background: var(--ds-success-bg); color: var(--ds-success-fg); }
+    .gm-badge-tag.neg { background: var(--ds-danger-bg); color: var(--ds-danger-fg); }
+    .gm-badge-tag.par { background: var(--ds-warning-bg); color: var(--ds-warning-fg); }
+    .gm-badge-tag.info { background: var(--ds-info-bg); color: var(--ds-info-fg); }
+    .gm-logic-seg { display: inline-flex; border: 1px solid var(--ds-border); border-radius: 7px; overflow: hidden; background: var(--ds-surface-sunken); }
+    .gm-logic-seg button { border: 0; background: transparent; color: var(--ds-text-muted); padding: 3px 8px; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .gm-logic-seg button.on { background: var(--ds-text); color: var(--ds-surface); }
+    .gm-cond-wrap { display: grid; gap: 6px; padding: 8px; border-radius: 8px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border-subtle); }
+    .gm-cond-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .95fr) minmax(0, 1.15fr) 28px; gap: 8px; align-items: center; }
+    .gm-cond-row .select, .gm-cond-row .input { min-height: 32px; font-size: 12.5px; padding: 4px 8px; min-width: 0; }
+    .gm-chip-picker { display: flex; gap: 5px; flex-wrap: wrap; padding-left: 2px; }
+    .gm-choice-chip { border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-muted); border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .gm-choice-chip:hover { border-color: var(--ds-accent); color: var(--ds-text); }
+    .gm-choice-chip.on { background: var(--ds-accent-soft); border-color: var(--ds-accent); color: var(--ds-accent-fg); }
+    .gm-no-val { text-align: center; color: var(--ds-text-muted); font-size: 11.5px; font-style: italic; }
+    .gm-else-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--ds-text-muted); padding: 8px 10px; border-radius: 9px; border: 1px dashed var(--ds-border-strong); background: var(--ds-surface); }
+    .gm-cmp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .gm-thresh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .gm-num-pair { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 6px; }
+    .gm-sim-drawer { border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-sunken); overflow: hidden; }
+    .gm-sim-toggle { width: 100%; border: 0; background: transparent; color: var(--ds-text); padding: 10px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px; text-align: left; }
+    .gm-sim-toggle:hover { background: var(--ds-hover); }
+    .gm-sim-chevron { margin-left: auto; color: var(--ds-text-muted); }
+    .gm-sim-body { padding: 0 12px 12px; display: grid; gap: 10px; border-top: 1px solid var(--ds-border-subtle); padding-top: 10px; }
+    .gm-sim-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+    .gm-sim-presets { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+    .gm-sim-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+    .gm-sim-traces { display: grid; gap: 6px; }
+    .gm-sim-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; background: var(--ds-surface); border: 1px solid var(--ds-border); }
     .gm-foot { flex-wrap: wrap; gap: 8px; }
-    @media (max-width: 600px) {
-      .gm-cond-row, .gm-adv-row, .gm-cmp-grid { grid-template-columns: 1fr; }
-      .gm-span-2 { grid-column: auto; }
+    @media (max-width: 680px) {
+      .gm-cond-row, .gm-cmp-grid, .gm-thresh-grid { grid-template-columns: 1fr; }
     }
   `],
 })
@@ -613,6 +680,9 @@ export class GoalsModalComponent {
   draft = signal<GoalConfig>({ call_rollup: 'all_positive', call_goals: [], campaign_goals: [] });
   expandedCallId = signal<string | null>(null);
   expandedCampId = signal<string | null>(null);
+  tplMenuOpen = signal(false);
+  simDrawerOpen = signal(false);
+  cmpDrawerOpen = signal(false);
   simData = signal<Record<string, any>>({});
   cmpSimRows = signal<DrySampleRow[]>([
     { caller_name: 'Supplier A Packaging', committed_qty: 4200, accepted_po_count: 2, call_result: 'completed', po_acceptance_intent: 'ACCEPTED' },
@@ -709,6 +779,9 @@ export class GoalsModalComponent {
           this.tab.set(this.initialTab() || 'call');
           this.expandedCallId.set(null);
           this.expandedCampId.set(null);
+          this.tplMenuOpen.set(false);
+          this.simDrawerOpen.set(false);
+          this.cmpDrawerOpen.set(false);
           this.loadSimPreset('positive');
         });
       }
@@ -717,11 +790,70 @@ export class GoalsModalComponent {
 
   @HostListener('document:keydown.escape')
   onEsc(): void {
+    if (this.tplMenuOpen()) { this.tplMenuOpen.set(false); return; }
     if (this.open()) this.close.emit();
   }
 
-  sanitizeId(s: string): string {
-    return String(s || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+  summarizeGroup(grp: ConditionGroup | undefined): string {
+    const conds = grp?.conditions || [];
+    if (!conds.length) return 'No rules';
+    const opWord: Record<string, string> = {
+      equals: 'is', not_equals: 'is not', in: 'in', not_in: 'not in',
+      all_in: 'all in', gt: '>', gte: '≥', lt: '<', lte: '≤',
+      is_not_empty: 'has value', is_empty: 'is empty', contains: 'contains',
+    };
+    const joiner = grp?.logic === 'any' ? ' OR ' : ' AND ';
+    const txt = conds.slice(0, 2).map((c) => {
+      const f = String(c.field || '').replace(/^\w+\[\]\./, '');
+      const w = opWord[c.op] || c.op;
+      return this.opNeedsVal(c.op) ? `${f} ${w} ${c.value || '?'}` : `${f} ${w}`;
+    }).join(joiner);
+    return conds.length > 2 ? `${txt} (+${conds.length - 2})` : txt;
+  }
+
+  choicesFor(fieldVal: string): string[] {
+    const opt = this.fieldOptions().find((f) => f.value === fieldVal);
+    if (!opt) return [];
+    if (opt.options?.length) return opt.options;
+    if (opt.type === 'boolean') return ['true', 'false'];
+    return [];
+  }
+
+  hasToken(val: string, choice: string): boolean {
+    return String(val || '').split(',').map((s) => s.trim().toLowerCase()).includes(choice.toLowerCase());
+  }
+
+  toggleConditionChoice(gi: number, bucket: 'when' | 'positive' | 'negative', ci: number, choice: string, op: string): void {
+    const g = this.draft().call_goals[gi];
+    const row = g?.[bucket]?.conditions?.[ci];
+    if (!row) return;
+    if (op === 'in' || op === 'not_in' || op === 'all_in') {
+      const list = String(row.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const exists = list.some((x) => x.toLowerCase() === choice.toLowerCase());
+      const next = exists ? list.filter((x) => x.toLowerCase() !== choice.toLowerCase()) : [...list, choice];
+      this.patchCallCond(gi, bucket, ci, { value: next.join(', ') });
+      return;
+    }
+    this.patchCallCond(gi, bucket, ci, { value: choice });
+  }
+
+  addCallTemplate(kind: 'confirm' | 'escalation'): void {
+    this.tplMenuOpen.set(false);
+    const fields = this.fieldOptions();
+    const enumField = fields.find((f) => f.options?.length) || fields[0];
+    const escField = fields.find((f) => /escalat|reject|reason|status/i.test(f.value)) || enumField;
+    const g = blankCallGoal(enumField?.value || '');
+    if (kind === 'confirm') {
+      g.name = 'Primary call confirmation';
+      g.positive = { logic: 'all', conditions: [{ field: enumField?.value || 'call_result', op: 'equals', value: enumField?.options?.[0] || 'confirmed' }] };
+      g.negative = { logic: 'any', conditions: [{ field: enumField?.value || 'call_result', op: 'equals', value: enumField?.options?.[enumField.options.length - 1] || 'rejected' }] };
+    } else {
+      g.name = 'Escalation or rejection guard';
+      g.positive = { logic: 'all', conditions: [{ field: escField?.value || 'escalate_to', op: 'equals', value: 'none' }] };
+      g.negative = { logic: 'any', conditions: [{ field: escField?.value || 'escalate_to', op: 'not_in', value: 'none, ' }] };
+    }
+    this.draft.update((d) => ({ ...d, call_goals: [...d.call_goals, g] }));
+    this.expandedCallId.set(g.id);
   }
 
   opNeedsVal(op: string): boolean {
@@ -741,6 +873,7 @@ export class GoalsModalComponent {
   }
 
   addCallGoal(): void {
+    this.tplMenuOpen.set(false);
     const firstField = this.fieldOptions()[0]?.value || '';
     const g = blankCallGoal(firstField);
     this.draft.update((d) => ({ ...d, call_goals: [...d.call_goals, g] }));
@@ -807,6 +940,7 @@ export class GoalsModalComponent {
   }
 
   addCampaignGoal(kind: CampaignGoalKind): void {
+    this.tplMenuOpen.set(false);
     const metricField = this.campaignFieldOptions()[0]?.value || '__call_goal_positive__';
     const g = blankCampaignGoal(kind, metricField);
     this.draft.update((d) => ({ ...d, campaign_goals: [...d.campaign_goals, g] }));

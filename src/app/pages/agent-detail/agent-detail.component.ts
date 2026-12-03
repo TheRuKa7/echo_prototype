@@ -115,6 +115,19 @@ interface DataEnrichmentConfig {
   fanout_field: string;
   fanout_fields: string[];
   sample_lookup_value: string;
+  setup_mode?: 'visual' | 'script';
+  script_format?: 'python' | 'yaml' | 'json';
+  script_code?: string;
+  script_filename?: string;
+}
+type PostCallIntegrationKind = 'whatsapp_kaleyra' | 'email_smtp' | 'crm_webhook' | 'slack_alert' | 'system_sync';
+interface PostCallIntegration {
+  id: string;
+  kind: PostCallIntegrationKind;
+  name: string;
+  enabled: boolean;
+  trigger_on: 'all' | 'completed' | 'callback_requested' | 'not_reached' | 'negative_goal';
+  config: Record<string, any>;
 }
 interface ClassifyRule {
   column: string;
@@ -176,10 +189,32 @@ interface Rules {
   goal_config: GoalConfig;
   engine: Engine;
   whatsapp: WhatsappConfig;
+  post_call_integrations: PostCallIntegration[];
   data_enrichment: DataEnrichmentConfig;
   enrichment_ids: string[];
   converters: AgentConvertersConfig;
 }
+const blankPostIntegrations = (wa: WhatsappConfig, syncTarget: { type: string; url: string }): PostCallIntegration[] => {
+  const list: PostCallIntegration[] = [
+    {
+      id: 'post_wa_kaleyra',
+      kind: 'whatsapp_kaleyra',
+      name: 'WhatsApp · Kaleyra',
+      enabled: wa.enabled,
+      trigger_on: 'completed',
+      config: structuredClone(wa),
+    },
+    {
+      id: 'post_system_sync',
+      kind: 'system_sync',
+      name: 'Destination System Sync',
+      enabled: Boolean(syncTarget?.type && syncTarget.type !== 'none'),
+      trigger_on: 'all',
+      config: { type: syncTarget?.type || 'none', url: syncTarget?.url || '' },
+    },
+  ];
+  return list;
+};
 const blankPlan = (): InputPlan => ({ mode: 'row', group_by: '', call_columns: [], row_columns: [], order_by: '', order_dir: 'asc', max_rows: 8, overflow: 'split', answers_key: '', remember: true });
 const blankWhatsapp = (): WhatsappConfig => ({
   enabled: true,
@@ -204,6 +239,10 @@ const blankEnrichment = (): DataEnrichmentConfig => ({
   common_fields: ['phone_number', 'supplier_name', 'email'],
   fanout_field: 'spocs',
   fanout_fields: ['spoc_name', 'spoc_phone', 'spoc_email'],
+  setup_mode: 'visual',
+  script_format: 'python',
+  script_code: '',
+  script_filename: '',
   sample_lookup_value: 'SUP-10482',
 });
 const blankConverterBuilder = (side: 'input' | 'output' = 'input'): ConverterBuilderConfig => ({
@@ -355,6 +394,7 @@ const blankRules = (): Rules => ({
   goal_config: defaultGoalConfigFromOutputs([]),
   engine: { preset: 'natural', mode: 's2s', s2s: '', stt: '', llm: '', tts: '' },
   whatsapp: blankWhatsapp(),
+  post_call_integrations: blankPostIntegrations(blankWhatsapp(), { type: 'none', url: '' }),
   data_enrichment: blankEnrichment(),
   enrichment_ids: [],
   converters: blankConverters(),
@@ -364,7 +404,7 @@ const blankLookup = () => ({
   timeout_s: 3, retry: 1, wait_line: 'One moment while I check.',
   fallback: 'Let me check and get back to you.',
 });
-type AgentNode = 'dial' | 'inputs' | 'knowledge' | 'tools' | 'prompt' | 'outputs' | 'results';
+type AgentNode = 'dial' | 'inputs' | 'enrichment' | 'knowledge' | 'tools' | 'prompt' | 'outputs' | 'results';
 type FieldKind = 'input' | 'output';
 type AgentPane = 'prompt' | 'settings';
 interface ToolPolicy {
@@ -464,11 +504,12 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   readonly GRAPH_NODES: { key: AgentNode; label: string; sub: string }[] = [
     { key: 'dial', label: 'Dial', sub: 'Calling flow and retries' },
     { key: 'inputs', label: 'Pre-call inputs', sub: 'Sheet columns for the call' },
+    { key: 'enrichment', label: 'Input Enrichment', sub: 'Lookup & expand contact data before calls' },
     { key: 'knowledge', label: 'Knowledge', sub: 'Reference files for the agent' },
-    { key: 'tools', label: 'Tools', sub: 'Input enrichment, functions and webhooks' },
+    { key: 'tools', label: 'Tools', sub: 'Internal tools, Custom Functions and webhooks' },
     { key: 'prompt', label: 'Agent', sub: 'Prompt and behaviour' },
     { key: 'outputs', label: 'Post-call extraction', sub: 'Answers saved after the call' },
-    { key: 'results', label: 'Post-call actions', sub: 'Where answers go' },
+    { key: 'results', label: 'Post-call actions', sub: 'Extensible post-call integrations' },
   ];
   sections = signal<any[]>([]);
   doc = signal('');
@@ -636,12 +677,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     return parts;
   });
   dirty = computed(() => this.changes().length > 0);
-  toolCount = computed(() =>
-    (this.rules().tool_functions?.length || 0) +
-    (this.rules().code_tools?.length || 0) +
-    (this.rules().mcps?.length || 0) +
-    this.activeEnrichments().length,
-  );
+  toolCount = computed(() => (this.rules().tool_functions || []).filter((f) => f.enabled !== false).length);
   webhookEventsCount = computed(() => (this.rules().webhook?.events || []).length);
   agentPiiSummary = computed(() => {
     const p = this.rules().pii_config;
@@ -662,11 +698,111 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     const id = e.mode === 's2s' ? e.s2s : e.llm;
     return id ? id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 22) : 'Default LLM';
   });
+  readonly POST_CALL_CATALOG: Array<{ kind: PostCallIntegrationKind; label: string; desc: string; icon: string }> = [
+    { kind: 'whatsapp_kaleyra', label: 'WhatsApp · Kaleyra', desc: 'Send post-call template messages via Kaleyra WABA', icon: 'whatsapp' },
+    { kind: 'email_smtp', label: 'Email notification', desc: 'Email call summary or confirmation to contact or owner', icon: 'mail' },
+    { kind: 'crm_webhook', label: 'CRM / ERP Webhook', desc: 'POST extracted answers & recording link to an external URL', icon: 'webhook' },
+    { kind: 'slack_alert', label: 'Slack / Teams alert', desc: 'Post real-time escalation alerts to a team channel', icon: 'message' },
+    { kind: 'system_sync', label: 'Destination system sync', desc: 'Sync published results to Clarix or external workbook', icon: 'refresh' },
+  ];
   postPane = signal<'whatsapp' | 'sync'>('whatsapp');
+  selectedPostId = signal<string>('');
+  postAddMenu = signal<boolean>(false);
   activeWaTrigger = signal<number>(0);
   waTestTo = signal<string>('+91 98200 11223');
   waTestBusy = signal<boolean>(false);
   waTestResult = signal<any>(null);
+  postIntegrations = computed(() => this.rules().post_call_integrations || []);
+  enabledPostIntegrationsCount = computed(() => this.postIntegrations().filter((x) => x.enabled).length);
+  selectedPostIntegration = computed(() => {
+    const list = this.postIntegrations();
+    const id = this.selectedPostId();
+    return list.find((x) => x.id === id) || list[0] || null;
+  });
+  postIconFor(kind: PostCallIntegrationKind): string {
+    return ({ whatsapp_kaleyra: 'whatsapp', email_smtp: 'mail', crm_webhook: 'webhook', slack_alert: 'message', system_sync: 'refresh' } as Record<string, string>)[kind] || 'plug';
+  }
+  postKindLabel(kind: PostCallIntegrationKind): string {
+    return this.POST_CALL_CATALOG.find((c) => c.kind === kind)?.label || kind;
+  }
+  hasPostKind(kind: PostCallIntegrationKind): boolean {
+    return this.postIntegrations().some((x) => x.kind === kind);
+  }
+  openPostIntegration(id: string): void {
+    this.selectedPostId.set(id);
+    this.openNodeModal('results');
+  }
+  addPostIntegration(kind: PostCallIntegrationKind): void {
+    this.postAddMenu.set(false);
+    if ((kind === 'whatsapp_kaleyra' || kind === 'system_sync') && this.hasPostKind(kind)) {
+      const existing = this.postIntegrations().find((x) => x.kind === kind);
+      if (existing) this.selectedPostId.set(existing.id);
+      this.say(`${this.postKindLabel(kind)} is already added — configure it here.`);
+      return;
+    }
+    const meta = this.POST_CALL_CATALOG.find((c) => c.kind === kind);
+    const id = `post_${kind}_${Math.random().toString(36).slice(2, 7)}`;
+    const phoneCol = this.phoneKey() || 'phone_number';
+    const emailCol = this.inputs().find((v: any) => v.type === 'email')?.key || 'email';
+    const defaultCfg: Record<string, any> =
+      kind === 'whatsapp_kaleyra'
+        ? { ...blankWhatsapp(), phone_field: phoneCol }
+        : kind === 'email_smtp'
+          ? { to_field: emailCol, cc: '', subject: 'Call update for {{supplier_name}}', body: 'Hello {{supplier_name}},\n\nThank you for your time. Outcome: {{call_status}}.' }
+          : kind === 'crm_webhook'
+            ? { url: '', method: 'POST', auth_header: '', include_transcript: false }
+            : kind === 'slack_alert'
+              ? { channel: '#procurement-escalations', webhook_url: '', template: ':bell: Escalation for {{supplier_name}} ({{call_status}})' }
+              : { type: this.rules().sync_target?.type || 'none', url: this.rules().sync_target?.url || '' };
+    const item: PostCallIntegration = {
+      id,
+      kind,
+      name: meta?.label || 'Integration',
+      enabled: true,
+      trigger_on: kind === 'slack_alert' ? 'negative_goal' : kind === 'system_sync' ? 'all' : 'completed',
+      config: defaultCfg,
+    };
+    this.rules.update((r) => {
+      const next = [...(r.post_call_integrations || []), item];
+      return this.syncLegacyFromPost(r, next);
+    });
+    this.selectedPostId.set(id);
+    this.say(`Added ${item.name}`);
+  }
+  togglePostIntegration(id: string, enabled: boolean): void {
+    this.patchPostIntegration(id, { enabled });
+  }
+  patchPostIntegration(id: string, changes: Partial<PostCallIntegration>): void {
+    this.rules.update((r) => {
+      const next = (r.post_call_integrations || []).map((x) => (x.id === id ? { ...x, ...changes } : x));
+      return this.syncLegacyFromPost(r, next);
+    });
+  }
+  patchPostIntegrationConfig(id: string, cfgPatch: Record<string, any>): void {
+    this.rules.update((r) => {
+      const next = (r.post_call_integrations || []).map((x) => (x.id === id ? { ...x, config: { ...(x.config || {}), ...cfgPatch } } : x));
+      return this.syncLegacyFromPost(r, next);
+    });
+  }
+  removePostIntegration(id: string): void {
+    this.rules.update((r) => {
+      const next = (r.post_call_integrations || []).filter((x) => x.id !== id);
+      if (this.selectedPostId() === id) this.selectedPostId.set(next[0]?.id || '');
+      return this.syncLegacyFromPost(r, next);
+    });
+    this.say('Removed post-call integration');
+  }
+  private syncLegacyFromPost(r: Rules, next: PostCallIntegration[]): Rules {
+    const waItem = next.find((x) => x.kind === 'whatsapp_kaleyra');
+    const syncItem = next.find((x) => x.kind === 'system_sync');
+    const whatsapp = waItem
+      ? { ...r.whatsapp, ...(waItem.config || {}), enabled: waItem.enabled }
+      : { ...r.whatsapp, enabled: false };
+    const sync_target = syncItem
+      ? { type: syncItem.enabled ? (syncItem.config?.['type'] || 'none') : 'none', url: syncItem.config?.['url'] || '' }
+      : { type: 'none', url: '' };
+    return { ...r, post_call_integrations: next, whatsapp, sync_target };
+  }
   enabledWhatsappCount = computed(() => {
     const w = this.rules().whatsapp;
     return w?.enabled ? (w.triggers || []).filter((t) => t.enabled).length : 0;
@@ -745,6 +881,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.persistNode(key);
     this.addMenu.set(null);
     this.toolAddMenu.set(false);
+    this.postAddMenu.set(false);
   }
   openNodeModal(key: AgentNode): void {
     this.selectNode(key);
@@ -755,11 +892,19 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.waTestResult.set(null);
     this.activeModal.set(key);
     if (key === 'prompt') this.agentPane.set('prompt');
+    if (key === 'results' && !this.selectedPostId()) {
+      this.selectedPostId.set(this.postIntegrations()[0]?.id || '');
+    }
+    if (key === 'enrichment') {
+      const active = this.activeEnrichments()[0];
+      this.enrichSetupTab.set(active?.setup_mode === 'script' ? 'script' : 'visual');
+    }
   }
   closeNodeModal(): void {
     this.activeModal.set(null);
     this.kbLimitsOpen.set(false);
     this.addMenu.set(null);
+    this.postAddMenu.set(false);
     this.error.set('');
     this.sheetInferMsg.set('');
     this.inputSearch.set('');
@@ -807,7 +952,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
   openNewToolModal(mode: 'builtin' | 'custom' | 'code' | 'mcp'): void {
     this.toolAddMenu.set(false);
-    this.toolsTab.set(mode === 'mcp' ? 'mcp' : 'functions');
+    this.toolsTab.set('functions');
     const val = mode === 'builtin' ? blankEndCallFn() : mode === 'custom' ? blankCustomFn() : mode === 'code' ? blankCodeTool() : blankMcp();
     this.toolModal.set({ mode, index: -1, value: val, isNew: true });
   }
@@ -842,13 +987,21 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   }
   removeToolModal(): void {
     const tm = this.toolModal();
-    if (!tm || tm.isNew || tm.index < 0 || tm.mode === 'webhook') { this.toolModal.set(null); return; }
+    if (!tm || tm.isNew || tm.index < 0 || tm.mode === 'webhook' || tm.mode === 'builtin') { this.toolModal.set(null); return; }
     if (tm.mode === 'code') this.deleteCodeTool(tm.index);
     else if (tm.mode === 'mcp') this.deleteMcp(tm.index);
     else this.deleteToolFunction(tm.index);
     this.toolModal.set(null);
   }
+  toggleToolFunctionEnabled(i: number, enabled: boolean): void {
+    const list = (this.rules().tool_functions || []).map((fn, idx) =>
+      idx === i && fn.kind !== 'builtin' ? { ...fn, enabled } : fn,
+    );
+    this.patchRules({ tool_functions: list });
+  }
   deleteToolFunction(i: number): void {
+    const fn = this.rules().tool_functions?.[i];
+    if (!fn || fn.kind === 'builtin') return;
     this.patchRules({ tool_functions: (this.rules().tool_functions || []).filter((_, idx) => idx !== i) });
   }
   deleteCodeTool(i: number): void {
@@ -897,7 +1050,11 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   // ── Sheet auto-detection, pre-call webhook enrichment & I/O converters ─────
   inputsTab = signal<'fields' | 'converter'>('fields');
   outputsTab = signal<'fields' | 'converter'>('fields');
-  toolsTab = signal<'enrichment' | 'functions' | 'webhook' | 'mcp'>('enrichment');
+  toolsTab = signal<'functions' | 'webhook'>('functions');
+  enrichSetupTab = signal<'visual' | 'script'>('visual');
+  enrichScriptFormat = signal<'python' | 'yaml' | 'json'>('python');
+  enrichScriptCode = signal<string>('');
+  enrichScriptFilename = signal<string>('enrichment_lookup.py');
   inputSearch = signal('');
   confirmDeleteEnrich = signal<any>(null);
   pendingScriptFormat = signal<{ side: 'input' | 'output'; fmt: 'python' | 'yaml' | 'json' } | null>(null);
@@ -909,6 +1066,75 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   convTestResult = signal<any>(null);
   workspaceEnrichments = signal<any[]>([]);
   enrichSaveBusy = signal(false);
+  readonly ENRICHMENT_PRESETS: Array<{
+    key: 'supplier' | 'plant' | 'po';
+    label: string;
+    shortDesc: string;
+    name: string;
+    description: string;
+    mode: 'single' | 'fanout';
+    lookup_key: string;
+    webhook_url: string;
+    method: 'POST' | 'GET';
+    common_fields: string;
+    fanout_field: string;
+    fanout_fields: string;
+    sample_lookup_value: string;
+  }> = [
+    {
+      key: 'supplier',
+      label: 'Supplier ID (1:1)',
+      shortDesc: 'One sheet ID adds contact phone, name & email',
+      name: 'Supplier Contact Lookup (1:1)',
+      description: 'Look up contact phone, contact name, and email from supplier_id.',
+      mode: 'single',
+      lookup_key: 'supplier_id',
+      webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
+      method: 'POST',
+      common_fields: 'contact_phone, contact_name, email',
+      fanout_field: 'spocs',
+      fanout_fields: '',
+      sample_lookup_value: '20105',
+    },
+    {
+      key: 'plant',
+      label: 'Plant ID → SPOCs (1:N)',
+      shortDesc: 'One ID adds shared fields + splits into multiple calls',
+      name: 'Plant KAM + 4 SPOCs Fan-out (1:N)',
+      description: 'Resolve common KAM & plant metadata plus 4 SPOC calls per uploaded plant_id.',
+      mode: 'fanout',
+      lookup_key: 'plant_id',
+      webhook_url: 'https://erp.example.com/api/echo/enrich-plant',
+      method: 'POST',
+      common_fields: 'kam_name, plant_name',
+      fanout_field: 'spocs',
+      fanout_fields: 'spoc_name, spoc_phone, spoc_email',
+      sample_lookup_value: 'PLT-GUJ-04',
+    },
+    {
+      key: 'po',
+      label: 'Order / ERP Lookup (1:1)',
+      shortDesc: 'One PO or order ID fetches buyer & payment terms',
+      name: 'ERP PO & Buyer Details (1:1)',
+      description: 'Fetch buyer name, receiving plant, and credit terms from po_number.',
+      mode: 'single',
+      lookup_key: 'po_number',
+      webhook_url: 'https://erp.example.com/api/echo/enrich-po',
+      method: 'POST',
+      common_fields: 'buyer_name, plant_name, payment_terms',
+      fanout_field: 'spocs',
+      fanout_fields: '',
+      sample_lookup_value: '4500031001',
+    },
+  ];
+  enrichmentCanvasSummary = computed(() => {
+    const active = this.activeEnrichments();
+    if (!active.length) return 'Off';
+    const first = active[0];
+    const modeTag = first.mode === 'fanout' ? '1:N' : '1:1';
+    const extra = active.length > 1 ? ` +${active.length - 1}` : '';
+    return `${first.lookup_key || 'lookup'} · ${modeTag}${extra}`;
+  });
   enrichEditor = signal<{
     isNew: boolean;
     id: string;
@@ -923,6 +1149,10 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     fanout_field: string;
     fanout_fields: string;
     sample_lookup_value: string;
+    setup_mode?: 'visual' | 'script';
+    script_format?: 'python' | 'yaml' | 'json';
+    script_code?: string;
+    script_filename?: string;
   } | null>(null);
 
   readonly INPUT_CONVERTER_PRESETS = [
@@ -1239,71 +1469,203 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     }));
     this.say(exists ? `Detached ${item.name}` : `Attached ${item.name}`);
   }
+  private lastEnrichIds: string[] = [];
+  toggleEnrichmentEnabled(on: boolean): void {
+    if (!on) {
+      const cur = this.selectedEnrichmentIds();
+      if (cur.length) this.lastEnrichIds = [...cur];
+      this.rules.update((r) => ({
+        ...r,
+        enrichment_ids: [],
+        data_enrichment: { ...(r.data_enrichment || blankEnrichment()), enabled: false },
+      }));
+      this.say('Input Enrichment disabled');
+      return;
+    }
+    const candidateId = this.lastEnrichIds[0] || this.workspaceEnrichments()[0]?.id || '';
+    const item = this.workspaceEnrichments().find((e) => e.id === candidateId);
+    if (item) {
+      this.toggleSelectEnrichment(item);
+      this.syncEnrichScriptFromItem(item);
+    } else {
+      this.openCreateEnrichment();
+    }
+  }
+  syncEnrichScriptFromItem(item: any): void {
+    if (!item) return;
+    const fmt: 'python' | 'yaml' | 'json' = item.script_format === 'yaml' || item.script_format === 'json' ? item.script_format : 'python';
+    this.enrichScriptFormat.set(fmt);
+    this.enrichScriptCode.set(item.script_code || this.buildEnrichmentScript(item, fmt));
+    const ext = fmt === 'python' ? 'py' : fmt;
+    this.enrichScriptFilename.set(item.script_filename || `${item.lookup_key || 'lookup'}_enrichment.${ext}`);
+  }
   openCreateEnrichment(): void {
     this.toolAddMenu.set(false);
-    this.toolsTab.set('enrichment');
-    this.enrichEditor.set({
+    this.enrichSetupTab.set('visual');
+    this.activeModal.set('enrichment');
+    const lk = this.inputKeys()[0] || 'supplier_id';
+    const ed = {
       isNew: true,
       id: '',
       name: '',
       description: '',
-      mode: 'single',
-      lookup_key: this.inputKeys()[0] || 'supplier_id',
+      mode: 'single' as const,
+      lookup_key: lk,
       webhook_url: 'https://erp.example.com/api/echo/enrich-custom',
-      method: 'POST',
+      method: 'POST' as const,
       auth_header: '',
       common_fields: 'contact_phone, contact_name, email',
       fanout_field: 'spocs',
       fanout_fields: 'spoc_name, spoc_phone, spoc_email',
       sample_lookup_value: '20105',
-    });
+      setup_mode: 'visual' as const,
+      script_format: 'python' as const,
+      script_code: '',
+      script_filename: '',
+    };
+    this.enrichEditor.set(ed);
+    this.enrichScriptCode.set(this.buildEnrichmentScript(ed, this.enrichScriptFormat()));
   }
-  fillEnrichEditorPreset(kind: 'supplier' | 'plant'): void {
-    const patch = kind === 'plant'
-      ? {
-          name: 'Plant KAM + 4 SPOCs Fan-out (1:N)',
-          description: 'Resolve common KAM & plant metadata plus 4 SPOC calls per uploaded plant_id.',
-          mode: 'fanout' as const,
-          lookup_key: 'plant_id',
-          webhook_url: 'https://erp.example.com/api/echo/enrich-plant',
-          method: 'POST' as const,
-          common_fields: 'kam_name, plant_name',
-          fanout_field: 'spocs',
-          fanout_fields: 'spoc_name, spoc_phone, spoc_email',
-          sample_lookup_value: 'PLT-GUJ-04',
-        }
-      : {
-          name: 'Supplier Contact Lookup (1:1)',
-          description: 'Look up contact phone, contact name, and email from supplier_id.',
-          mode: 'single' as const,
-          lookup_key: 'supplier_id',
-          webhook_url: 'https://erp.example.com/api/echo/enrich-supplier',
-          method: 'POST' as const,
-          common_fields: 'contact_phone, contact_name, email',
-          fanout_field: 'spocs',
-          fanout_fields: '',
-          sample_lookup_value: '20105',
-        };
-    this.patchEnrichEditor(patch);
-    this.say(kind === 'plant' ? 'Loaded Plant ID -> KAM + 4 SPOCs preset' : 'Loaded Supplier ID -> Phone, Name, Email preset');
+  fillEnrichEditorPreset(kind: 'supplier' | 'plant' | 'po'): void {
+    this.applyUnifiedEnrichPreset(kind);
+  }
+  applyUnifiedEnrichPreset(kind: 'supplier' | 'plant' | 'po'): void {
+    const p = this.ENRICHMENT_PRESETS.find((x) => x.key === kind) || this.ENRICHMENT_PRESETS[0];
+    if (!this.enrichEditor()) this.openCreateEnrichment();
+    this.patchEnrichEditor({
+      name: p.name,
+      description: p.description,
+      mode: p.mode,
+      lookup_key: p.lookup_key,
+      webhook_url: p.webhook_url,
+      method: p.method,
+      common_fields: p.common_fields,
+      fanout_field: p.fanout_field,
+      fanout_fields: p.fanout_fields,
+      sample_lookup_value: p.sample_lookup_value,
+    });
+    const ed = this.enrichEditor();
+    if (ed) this.enrichScriptCode.set(this.buildEnrichmentScript(ed, this.enrichScriptFormat()));
+    this.enrichTestResult.set(null);
+    this.say(`Loaded preset: ${p.label}`);
   }
   openEditEnrichment(item: any): void {
-    this.toolsTab.set('enrichment');
-    this.enrichEditor.set({
+    this.activeModal.set('enrichment');
+    const fmt: 'python' | 'yaml' | 'json' = item.script_format === 'yaml' || item.script_format === 'json' ? item.script_format : 'python';
+    const ed = {
       isNew: false,
       id: item.id,
       name: item.name || '',
       description: item.description || '',
-      mode: item.mode === 'fanout' ? 'fanout' : 'single',
+      mode: (item.mode === 'fanout' ? 'fanout' : 'single') as 'single' | 'fanout',
       lookup_key: item.lookup_key || 'supplier_id',
       webhook_url: item.webhook_url || '',
-      method: item.method === 'GET' ? 'GET' : 'POST',
+      method: (item.method === 'GET' ? 'GET' : 'POST') as 'POST' | 'GET',
       auth_header: item.auth_header || '',
       common_fields: (item.common_fields || []).join(', '),
       fanout_field: item.fanout_field || 'spocs',
       fanout_fields: (item.fanout_fields || []).join(', '),
       sample_lookup_value: item.sample_lookup_value || '',
-    });
+      setup_mode: (item.setup_mode === 'script' ? 'script' : 'visual') as 'visual' | 'script',
+      script_format: fmt,
+      script_code: item.script_code || this.buildEnrichmentScript(item, fmt),
+      script_filename: item.script_filename || `${item.lookup_key || 'enrichment'}.${fmt === 'python' ? 'py' : fmt}`,
+    };
+    this.enrichEditor.set(ed);
+    this.enrichScriptFormat.set(fmt);
+    this.enrichScriptCode.set(ed.script_code || '');
+    this.enrichScriptFilename.set(ed.script_filename || 'enrichment_lookup.py');
+    this.enrichSetupTab.set(ed.setup_mode === 'script' ? 'script' : 'visual');
+  }
+  buildEnrichmentScript(src: any, fmt: 'python' | 'yaml' | 'json'): string {
+    const splitCsv = (v: any) => Array.isArray(v) ? v : String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const cfg = src || this.enrichEditor() || this.activeEnrichments()[0] || this.enrichment();
+    const spec = {
+      version: 'enrichment_spec_v1',
+      name: cfg.name || 'Input Enrichment',
+      lookup_key: cfg.lookup_key || 'supplier_id',
+      method: cfg.method || 'POST',
+      webhook_url: cfg.webhook_url || 'https://erp.example.com/api/echo/enrich',
+      common_fields: splitCsv(cfg.common_fields),
+      fanout_enabled: cfg.mode === 'fanout',
+      fanout_array_key: cfg.mode === 'fanout' ? (cfg.fanout_field || 'spocs') : null,
+      fanout_fields: cfg.mode === 'fanout' ? splitCsv(cfg.fanout_fields) : [],
+      sample_lookup_value: cfg.sample_lookup_value || '',
+    };
+    if (fmt === 'json') return JSON.stringify(spec, null, 2);
+    if (fmt === 'yaml') return toYamlStr(spec);
+    const pySpec = JSON.stringify(spec, null, 2).replace(
+      /"(?:\\.|[^"\\])*"|\b(true|false|null)\b/g,
+      (m, lit) => (lit === 'true' ? 'True' : lit === 'false' ? 'False' : lit === 'null' ? 'None' : m),
+    );
+    return [
+      '# Echo Pre-Call Input Enrichment (Python 3)',
+      `ENRICHMENT_SPEC = ${pySpec}`,
+      '',
+      'def enrich_row(row, fetch_json):',
+      '    lookup_key = ENRICHMENT_SPEC["lookup_key"]',
+      '    lookup_val = str(row.get(lookup_key, "")).strip()',
+      '    if not lookup_val:',
+      '        return [row]',
+      '    data = fetch_json(ENRICHMENT_SPEC["method"], ENRICHMENT_SPEC["webhook_url"], {lookup_key: lookup_val})',
+      '    base = dict(row)',
+      '    for f in ENRICHMENT_SPEC["common_fields"]:',
+      '        if f in data:',
+      '            base[f] = data[f]',
+      '    if not ENRICHMENT_SPEC["fanout_enabled"]:',
+      '        return [base]',
+      '    items = data.get(ENRICHMENT_SPEC["fanout_array_key"] or "spocs") or []',
+      '    return [{**base, **{f: it.get(f) for f in ENRICHMENT_SPEC["fanout_fields"]}} for it in items] or [base]',
+    ].join('\n');
+  }
+  setEnrichScriptFormat(fmt: 'python' | 'yaml' | 'json'): void {
+    this.enrichScriptFormat.set(fmt);
+    const src = this.enrichEditor() || this.activeEnrichments()[0] || this.enrichment();
+    const code = this.buildEnrichmentScript(src, fmt);
+    this.enrichScriptCode.set(code);
+    const ext = fmt === 'python' ? 'py' : fmt;
+    this.enrichScriptFilename.set(`${src?.lookup_key || 'enrichment'}_lookup.${ext}`);
+    if (this.enrichEditor()) this.patchEnrichEditor({ script_format: fmt, script_code: code, script_filename: `${src?.lookup_key || 'enrichment'}_lookup.${ext}` });
+  }
+  generateEnrichmentScript(fmt?: 'python' | 'yaml' | 'json'): void {
+    const f = fmt || this.enrichScriptFormat();
+    this.setEnrichScriptFormat(f);
+    if (this.enrichEditor()) this.patchEnrichEditor({ setup_mode: 'script' });
+    this.enrichSetupTab.set('script');
+    this.say(`Generated ${f.toUpperCase()} enrichment script`);
+  }
+  async onEnrichmentScriptUploaded(ev: Event): Promise<void> {
+    const el = ev.target as HTMLInputElement;
+    const file = el?.files?.[0];
+    if (el) el.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lower = file.name.toLowerCase();
+      const fmt: 'python' | 'yaml' | 'json' = lower.endsWith('.py') ? 'python' : lower.endsWith('.json') ? 'json' : 'yaml';
+      this.enrichScriptFormat.set(fmt);
+      this.enrichScriptCode.set(text);
+      this.enrichScriptFilename.set(file.name);
+      if (this.enrichEditor()) this.patchEnrichEditor({ setup_mode: 'script', script_format: fmt, script_code: text, script_filename: file.name });
+      this.enrichSetupTab.set('script');
+      this.say(`Loaded ${file.name}`);
+    } catch (e: any) { this.error.set(e?.message || 'Could not read file'); }
+  }
+  copyEnrichmentScript(): void {
+    const code = this.enrichScriptCode();
+    if (!code) return;
+    copyText(code);
+    this.say('Copied enrichment script');
+  }
+  downloadEnrichmentScript(): void {
+    const code = this.enrichScriptCode();
+    if (!code) return;
+    const name = this.enrichScriptFilename() || 'enrichment_lookup.py';
+    const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.click();
+    URL.revokeObjectURL(url);
   }
   closeEnrichEditor(): void { this.enrichEditor.set(null); }
   patchEnrichEditor(part: Record<string, any>): void {
@@ -1333,6 +1695,10 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       fanout_field: ed.fanout_field.trim() || 'spocs',
       fanout_fields: ed.mode === 'fanout' ? splitCsv(ed.fanout_fields) : [],
       sample_lookup_value: ed.sample_lookup_value.trim(),
+      setup_mode: this.enrichSetupTab(),
+      script_format: this.enrichScriptFormat(),
+      script_code: this.enrichScriptCode(),
+      script_filename: this.enrichScriptFilename(),
     };
     try {
       const res = ed.isNew
@@ -1359,6 +1725,10 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
               fanout_field: savedItem.fanout_field || 'spocs',
               fanout_fields: [...(savedItem.fanout_fields || [])],
               sample_lookup_value: savedItem.sample_lookup_value || '',
+              setup_mode: savedItem.setup_mode || 'visual',
+              script_format: savedItem.script_format || 'python',
+              script_code: savedItem.script_code || '',
+              script_filename: savedItem.script_filename || '',
             },
           }));
         }
@@ -1523,6 +1893,92 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       return { ...r, converters: { ...prev, [side]: merged } };
     });
   }
+  inputConvTab = signal<'builder' | 'script'>('builder');
+  outputConvTab = signal<'builder' | 'script'>('builder');
+  inputGenFmt = signal<'python' | 'yaml' | 'json'>('python');
+  outputGenFmt = signal<'python' | 'yaml' | 'json'>('python');
+  private lastConvMode: Record<'input' | 'output', 'builder' | 'script' | 'builtin' | 'webhook'> = { input: 'builder', output: 'builder' };
+
+  isConverterEnabled(side: 'input' | 'output'): boolean {
+    const m = this.converters()[side]?.mode || 'none';
+    return m !== 'none';
+  }
+  convTabOf(side: 'input' | 'output'): 'builder' | 'script' {
+    return side === 'input' ? this.inputConvTab() : this.outputConvTab();
+  }
+  convGenFmtOf(side: 'input' | 'output'): 'python' | 'yaml' | 'json' {
+    return side === 'input' ? this.inputGenFmt() : this.outputGenFmt();
+  }
+  setConvGenFmt(side: 'input' | 'output', fmt: 'python' | 'yaml' | 'json'): void {
+    if (side === 'input') this.inputGenFmt.set(fmt);
+    else this.outputGenFmt.set(fmt);
+  }
+  toggleConverterEnabled(side: 'input' | 'output', on: boolean): void {
+    const cur = this.converters()[side] || blankConverterSide(side);
+    if (!on) {
+      if (cur.mode && cur.mode !== 'none') this.lastConvMode[side] = cur.mode;
+      this.patchConverter(side, { mode: 'none' });
+      this.say(`${side === 'input' ? 'Input' : 'Output'} converter disabled`);
+      return;
+    }
+    const restored = this.lastConvMode[side] || (cur.preset ? 'builtin' : 'builder');
+    this.patchConverter(side, { mode: restored });
+    const tab: 'builder' | 'script' = restored === 'script' || restored === 'webhook' ? 'script' : 'builder';
+    if (side === 'input') this.inputConvTab.set(tab);
+    else this.outputConvTab.set(tab);
+    this.say(`${side === 'input' ? 'Input' : 'Output'} converter enabled`);
+  }
+  setConverterTab(side: 'input' | 'output', tab: 'builder' | 'script'): void {
+    if (side === 'input') this.inputConvTab.set(tab);
+    else this.outputConvTab.set(tab);
+    const cur = this.converters()[side] || blankConverterSide(side);
+    if (tab === 'builder') {
+      if (cur.mode === 'script' || cur.mode === 'webhook' || cur.mode === 'none') {
+        const presetKind: 'saaniya' | 'pi' | 'blank' = /saaniya/.test(cur.preset || '') ? 'saaniya' : /pi_/.test(cur.preset || '') ? 'pi' : 'blank';
+        this.patchConverter(side, {
+          mode: 'builder',
+          builder: cur.preset && presetKind !== 'blank' ? starterBuilderFor(side, presetKind) : cur.builder,
+        });
+      }
+      return;
+    }
+    if (cur.mode !== 'script' && cur.mode !== 'webhook') {
+      const fmt = cur.script_format || 'python';
+      const code = String(cur.script_code || '').trim() || this.buildScriptFromConfig(side, fmt, cur.builder || blankConverterBuilder(side));
+      const ext = fmt === 'python' ? 'py' : fmt;
+      this.patchConverter(side, {
+        mode: 'script',
+        script_format: fmt,
+        script_code: code,
+        script_filename: cur.script_filename || `${this.key || 'agent'}_${side}_converter.${ext}`,
+      });
+    }
+  }
+  setScriptOption(side: 'input' | 'output', opt: 'python' | 'yaml' | 'json' | 'webhook'): void {
+    if (opt === 'webhook') {
+      this.patchConverter(side, { mode: 'webhook' });
+      return;
+    }
+    const cur = this.converters()[side] || blankConverterSide(side);
+    if (cur.mode !== 'script') {
+      const ext = opt === 'python' ? 'py' : opt;
+      const code = String(cur.script_code || '').trim() || this.buildScriptFromConfig(side, opt, cur.builder || blankConverterBuilder(side));
+      this.patchConverter(side, {
+        mode: 'script',
+        script_format: opt,
+        script_code: code,
+        script_filename: cur.script_filename || `${this.key || 'agent'}_${side}_converter.${ext}`,
+      });
+      return;
+    }
+    this.setScriptFormat(side, opt);
+  }
+  generateAndSaveScript(side: 'input' | 'output'): void {
+    const fmt = this.convGenFmtOf(side);
+    this.exportBuilderToScript(side, fmt);
+    if (side === 'input') this.inputConvTab.set('script');
+    else this.outputConvTab.set('script');
+  }
   setScriptFormat(side: 'input' | 'output', fmt: 'python' | 'yaml' | 'json'): void {
     const cur = this.converters()[side] || blankConverterSide(side);
     const curFmt = cur.script_format || 'python';
@@ -1555,8 +2011,12 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     });
   }
   patchConverterBuilder(side: 'input' | 'output', patchCfg: Partial<ConverterBuilderConfig>): void {
-    const cur = (this.converters()[side] || blankConverterSide(side)).builder || blankConverterBuilder(side);
-    this.patchConverter(side, { builder: { ...cur, ...patchCfg } });
+    const curSide = this.converters()[side] || blankConverterSide(side);
+    const cur = curSide.builder || blankConverterBuilder(side);
+    this.patchConverter(side, {
+      ...(curSide.mode === 'builtin' ? { mode: 'builder' as const } : {}),
+      builder: { ...cur, ...patchCfg },
+    });
   }
   classifyRules(): ClassifyRule[] {
     return this.converters().input.builder?.classify_rules || [];
@@ -1804,7 +2264,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   private restoreNode(): void {
     try {
       const raw = sessionStorage.getItem(this.nodeStorageKey()) || localStorage.getItem(this.nodeStorageKey());
-      if (raw === 'dial' || raw === 'inputs' || raw === 'knowledge' || raw === 'tools' || raw === 'prompt' || raw === 'outputs' || raw === 'results') this.selectedNode.set(raw);
+      if (raw === 'dial' || raw === 'inputs' || raw === 'enrichment' || raw === 'knowledge' || raw === 'tools' || raw === 'prompt' || raw === 'outputs' || raw === 'results') this.selectedNode.set(raw);
     } catch { /* private mode */ }
   }
   /** @deprecated */
@@ -1856,6 +2316,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   onKey(e: KeyboardEvent): void {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (this.dirty()) this.save(); }
     if (e.key === 'Escape') {
+      if (this.postAddMenu()) { this.postAddMenu.set(false); return; }
       if (this.toolAddMenu()) { this.toolAddMenu.set(false); return; }
       if (this.addMenu()) { this.addMenu.set(null); return; }
       if (this.toolModal() || this.editingField() || this.safetyModal() || this.goalsOpen() || this.confirmDeleteEnrich() || this.pendingScriptFormat()) return; // handled by child modals
@@ -1864,7 +2325,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       if (this.voiceOpen() || this.simOpen()) {
         this.voiceOpen.set(false); this.simOpen.set(false); return;
       }
-      if (this.activeModal()) { this.activeModal.set(null); }
+      if (this.activeModal()) { this.closeNodeModal(); }
     }
   }
 
@@ -1900,11 +2361,30 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
       const savedWa = a.whatsapp
         ? { ...blankWhatsapp(), ...structuredClone(a.whatsapp), triggers: Array.isArray(a.whatsapp.triggers) ? structuredClone(a.whatsapp.triggers) : blankWhatsapp().triggers }
         : { ...blankWhatsapp(), phone_field: phoneKey };
+      const syncTarget = { type: 'none', url: '', ...(a.sync_target || {}) };
+      const postList: PostCallIntegration[] = Array.isArray(a.post_call_integrations) && a.post_call_integrations.length
+        ? structuredClone(a.post_call_integrations)
+        : blankPostIntegrations(savedWa, syncTarget);
       const br = blankRules();
+      const hydrateConvSide = (side: 'input' | 'output', rawSide: any): SheetConverterConfig => {
+        const merged = { ...br.converters[side], ...(structuredClone(rawSide) || {}) };
+        const hasCustomBuilder = !!rawSide?.builder && Object.keys(rawSide.builder).length > 0;
+        const presetKind: 'saaniya' | 'pi' | 'blank' = /saaniya/.test(merged.preset || '') ? 'saaniya' : /pi_/.test(merged.preset || '') ? 'pi' : 'blank';
+        const builder = hasCustomBuilder
+          ? { ...blankConverterBuilder(side), ...structuredClone(rawSide.builder) }
+          : (merged.mode === 'builtin' && presetKind !== 'blank' ? starterBuilderFor(side, presetKind) : blankConverterBuilder(side));
+        return { ...merged, builder };
+      };
+      const convIn = hydrateConvSide('input', a.converters?.input);
+      const convOut = hydrateConvSide('output', a.converters?.output);
+      this.inputConvTab.set(convIn.mode === 'script' || convIn.mode === 'webhook' ? 'script' : 'builder');
+      this.outputConvTab.set(convOut.mode === 'script' || convOut.mode === 'webhook' ? 'script' : 'builder');
+      if (convIn.mode !== 'none') this.lastConvMode.input = convIn.mode;
+      if (convOut.mode !== 'none') this.lastConvMode.output = convOut.mode;
       this.rules.set({
         ...br,
         retry: { ...br.retry, ...migrated },
-        sync_target: { ...br.sync_target, ...(a.sync_target || {}) },
+        sync_target: syncTarget,
         lookups: structuredClone(a.lookups || []),
         tool_functions: Array.isArray(a.tool_functions) ? structuredClone(a.tool_functions) : br.tool_functions,
         code_tools: Array.isArray(a.code_tools) ? structuredClone(a.code_tools) : br.code_tools,
@@ -1915,23 +2395,14 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
         goal_config: a.goal_config ? structuredClone(a.goal_config) : defaultGoalConfigFromOutputs(a.output_variables || []),
         engine: { ...br.engine, ...(a.engine || {}) },
         whatsapp: savedWa,
+        post_call_integrations: postList,
         data_enrichment: a.data_enrichment ? { ...br.data_enrichment, ...structuredClone(a.data_enrichment) } : br.data_enrichment,
         enrichment_ids: Array.isArray(a.enrichment_ids) ? [...a.enrichment_ids] : [],
-        converters: a.converters
-          ? {
-              input: {
-                ...br.converters.input,
-                ...(structuredClone(a.converters.input) || {}),
-                builder: { ...blankConverterBuilder('input'), ...(structuredClone(a.converters.input?.builder) || {}) },
-              },
-              output: {
-                ...br.converters.output,
-                ...(structuredClone(a.converters.output) || {}),
-                builder: { ...blankConverterBuilder('output'), ...(structuredClone(a.converters.output?.builder) || {}) },
-              },
-            }
-          : br.converters,
+        converters: { input: convIn, output: convOut },
       });
+      if (!this.selectedPostId() || !postList.some((x) => x.id === this.selectedPostId())) {
+        this.selectedPostId.set(postList[0]?.id || '');
+      }
       this.references.set(a.references || []);
       this.syncKbFromAgent(a);
       this.goals.set(Array.isArray(a.goals) ? structuredClone(a.goals) : []);
@@ -2007,6 +2478,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
           optional_tools: d.optionalTools,
           tool_policy: d.toolPolicy,
           whatsapp: d.rules.whatsapp,
+          post_call_integrations: d.rules.post_call_integrations,
           data_enrichment: d.rules.data_enrichment,
           enrichment_ids: d.rules.enrichment_ids,
           converters: d.rules.converters,
@@ -2028,7 +2500,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
         });
       }
       await Promise.all([this.load(), this.loadGenerated()]);
-      this.say(`Saved ${parts.join(', ')}. Live on the next call.`);
+      this.say(`Draft saved (${parts.join(', ')}). Click Publish when ready to go live.`);
     } catch (e: any) {
       this.error.set(`Not saved: ${e.message}. Your changes are still here.`);
     } finally {
@@ -2114,7 +2586,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
         this.say(`Published v${ver}. Sending to ${label}…`);
         setTimeout(() => this.refreshAgentHeader(), 2500);
       } else {
-        this.say(`Published v${ver}. Results stay in Echo — set a destination on Results to sync Clarix.`);
+        this.say(`Published v${ver}. Results stay in Echo — configure a destination under Post-call functions if you want external sync.`);
       }
     } catch (e: any) { this.error.set(e.message); }
     finally { this.publishing.set(false); }
@@ -2140,6 +2612,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   async showPreview(): Promise<void> {
     this.error.set('');
     this.selectNode('prompt');
+    this.activeModal.set('prompt');
     this.setAgentPane('prompt');
     try { this.preview.set(await this.api.previewAgentPrompt(this.key, { sections: this.sections() })); }
     catch (e: any) { this.error.set(e.message); this.preview.set(null); }
@@ -2330,15 +2803,32 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     if (val > 0) this.lastNonZeroRetries.set(val);
     this.retryError.set(''); this.patchRetry({ retries: val });
   }
-  patchTarget(c: any): void { this.rules.update((r) => ({ ...r, sync_target: { ...r.sync_target, ...c } })); }
+  patchTarget(c: any): void {
+    this.rules.update((r) => {
+      const nextTarget = { ...r.sync_target, ...c };
+      const nextList = (r.post_call_integrations || []).map((x) =>
+        x.kind === 'system_sync' ? { ...x, enabled: Boolean(nextTarget.type && nextTarget.type !== 'none'), config: nextTarget } : x,
+      );
+      return { ...r, sync_target: nextTarget, post_call_integrations: nextList };
+    });
+  }
   patchWhatsapp(c: Partial<WhatsappConfig>): void {
-    this.rules.update((r) => ({ ...r, whatsapp: { ...r.whatsapp, ...c } }));
+    this.rules.update((r) => {
+      const nextWa = { ...r.whatsapp, ...c };
+      const nextList = (r.post_call_integrations || []).map((x) =>
+        x.kind === 'whatsapp_kaleyra' ? { ...x, enabled: nextWa.enabled, config: nextWa } : x,
+      );
+      return { ...r, whatsapp: nextWa, post_call_integrations: nextList };
+    });
   }
   patchWaTrigger(i: number, c: Partial<WhatsappTrigger>): void {
-    this.rules.update((r) => ({
-      ...r,
-      whatsapp: { ...r.whatsapp, triggers: r.whatsapp.triggers.map((t, idx) => (idx === i ? { ...t, ...c } : t)) },
-    }));
+    this.rules.update((r) => {
+      const nextWa = { ...r.whatsapp, triggers: r.whatsapp.triggers.map((t, idx) => (idx === i ? { ...t, ...c } : t)) };
+      const nextList = (r.post_call_integrations || []).map((x) =>
+        x.kind === 'whatsapp_kaleyra' ? { ...x, config: nextWa } : x,
+      );
+      return { ...r, whatsapp: nextWa, post_call_integrations: nextList };
+    });
   }
   insertWaToken(token: string): void {
     const idx = this.activeWaTrigger();

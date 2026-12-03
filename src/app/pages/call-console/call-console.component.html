@@ -31,17 +31,29 @@
 
   @if (error()) { <div class="note bad" role="alert">{{ error() }}</div> }
   @if (sheetStatus()) { <div class="note good" role="status">{{ sheetStatus() }}</div> }
+  @if (missingRequired().length > 0 && !live() && !dialing()) {
+    <div class="note warn" style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap" role="status">
+      <span><b>{{ missingRequired().length }} required call field{{ missingRequired().length === 1 ? '' : 's' }} empty.</b> Fill Call data or load sample values before calling so the agent has real details.</span>
+      <span style="display:flex; gap:6px">
+        <button type="button" class="btn btn-sm" (click)="fillSamples()">Fill sample data</button>
+        <button type="button" class="btn btn-sm" (click)="dataOpen.set(true)">Open Call data</button>
+      </span>
+    </div>
+  }
   @if (isPhoneCall() && !channelReady()) { <div class="note bad" role="alert">Phone calling is not set up. Use Browser to test.</div> }
   @if (isPhoneCall() && channelReady() && !canDial()) { <div class="note bad" role="alert">This agent has no calling line yet. Assign a calling flow in the agent, or use Browser to test.</div> }
   @if (dialed() && !live() && !lastCall()) { <div class="note good" role="status">Ringing {{ dialed().to }}. Pick up to talk to the agent.</div> }
 
   <section class="card cc-setup" style="flex: 0 0 auto">
     <div class="cc-row">
-      <div class="seg" role="group" aria-label="Call from">
-        @for (c of channels(); track c.key) {
-          <button type="button" [class.on]="channelKey === c.key" [attr.aria-pressed]="channelKey === c.key" [disabled]="live() || dialing() || !(c.configured ?? telephony()[c.key + '_configured'])"
-            (click)="channelKey = c.key; onChannelChange()"><app-icon [name]="c.key === 'webrtc' ? 'headphones' : 'phone'" [size]="13"></app-icon> {{ c.key === 'webrtc' ? 'Browser' : 'Phone' }}</button>
-        }
+      <div style="display:grid; gap:4px">
+        <span class="field-label">Call via</span>
+        <div class="seg" role="group" aria-label="Call from">
+          @for (c of channels(); track c.key) {
+            <button type="button" [class.on]="channelKey === c.key" [attr.aria-pressed]="channelKey === c.key" [disabled]="live() || dialing() || !(c.configured ?? telephony()[c.key + '_configured'])"
+              (click)="channelKey = c.key; onChannelChange()"><app-icon [name]="c.key === 'webrtc' ? 'headphones' : 'phone'" [size]="13"></app-icon> {{ c.key === 'webrtc' ? 'Browser' : 'Phone' }}</button>
+          }
+        </div>
       </div>
       <label class="field cc-agent">
         <span class="field-label">Agent <app-hint text="The agent's saved prompt, voice and models are used for this test."></app-hint></span>
@@ -144,11 +156,16 @@
       }
     </div>
     <div class="card sunken pane">
-      <div class="card-head">
+      <div class="card-head" style="justify-content:space-between">
         <span class="card-title"><app-icon name="wave" [size]="14"></app-icon> Activity</span>
+        @if (turns().length > 0) {
+          <button type="button" class="btn btn-sm" (click)="showTechLatency.set(!showTechLatency())">
+            {{ showTechLatency() ? 'Hide pipeline timing' : 'Pipeline timing' }}
+          </button>
+        }
       </div>
       <div class="pane-scroll">
-        @if (turns().length > 0) {
+        @if (turns().length > 0 && showTechLatency()) {
           @let c = lastTurnCascade();
           <div class="cc-turn-cascade">
             <span>Est. turn latency (catalog): <b>TTFA {{ c.ttfa }} ms</b> · resp {{ c.response }} ms</span>
@@ -156,7 +173,7 @@
               VAD {{ c.vad }} · Handoff {{ c.handoff }}
               @if (c.mode === 'pipeline') { · STT {{ c.stt }} · LLM {{ c.llm }} · TTS {{ c.tts }} }
               @else { · S2S {{ c.llm }} }
-              · Wire {{ c.wire }} ms · ~${{ c.estCost.toFixed(3) }}/m
+              · Wire {{ c.wire }} ms · ~₹{{ (c.estCost * 85).toFixed(2) }}/m
             </span>
           </div>
         }

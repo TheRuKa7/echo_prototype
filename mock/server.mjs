@@ -149,10 +149,212 @@ const users = [
   ...PI_USERS,
 ];
 const groups = [
-  { group_id: 'g_proc', org_id: ORG.org_id, name: 'Procurement ops', created_by: 'u_admin', member_ids: ['u_op1', 'u_op2', 'u_op3'] },
-  { group_id: 'g_rfx', org_id: ORG.org_id, name: 'RFX desk', created_by: 'u_admin', member_ids: ['u_op4'] },
+  { group_id: 'g_proc', org_id: ORG.org_id, name: 'Procurement ops', created_by: 'u_admin', member_ids: ['u_op1', 'u_op2', 'u_op3'], agent_keys: ['saaniya3_0_post_po_acceptance', 'saniya_post_po_clarix', 'post_po_agent_saniya'], description: 'Manages daily Post-PO supplier acceptance & dispatch campaigns' },
+  { group_id: 'g_rfx', org_id: ORG.org_id, name: 'RFX desk', created_by: 'u_admin', member_ids: ['u_op4'], agent_keys: ['priya_rfx_testing'], description: 'Handles quotation follow-up & RFX response campaigns' },
+  { group_id: 'g_pi_pkg', org_id: PI_ORG.org_id, name: 'Packaging procurement', created_by: 'u_admin', member_ids: PI_USERS.map((u) => u.user_id), agent_keys: ['pi_packaging_followup'], description: 'PI Industries packaging supplier dispatch follow-up team' },
 ];
 let signedInEmail = 'admin@example.com';
+
+// ── Granular RBAC presets, per-user scopes & audit log per workspace ──────────
+const RBAC_PRESETS = [
+  {
+    id: 'org_owner',
+    label: 'Org Owner',
+    legacy_role: 'org_admin',
+    agent_admin: true,
+    summary: 'Full workspace control including billing, security, compliance & team access.',
+    default_pii: true,
+    permissions: {
+      overview: ['view', 'edit_stats'], metrics: ['view', 'quality'], console: ['call', 'voice_settings'],
+      calls: ['view', 'recording', 'view_pii', 'export', 'edit_outcome'],
+      agents: ['view', 'edit_script', 'edit_integrations', 'publish', 'delete'],
+      campaigns: ['view', 'create', 'run', 'download', 'delete'],
+      action_needed: ['view', 'resolve', 'assign'],
+      team: ['view', 'invite', 'manage_roles', 'audit'],
+      settings: ['telephony', 'compliance', 'dnc', 'billing'],
+    },
+  },
+  {
+    id: 'ops_admin',
+    label: 'Operations Admin',
+    legacy_role: 'org_admin',
+    agent_admin: true,
+    summary: 'Manages team members, agents, campaigns, telephony & DNC (no billing purchases).',
+    default_pii: true,
+    permissions: {
+      overview: ['view', 'edit_stats'], metrics: ['view', 'quality'], console: ['call', 'voice_settings'],
+      calls: ['view', 'recording', 'view_pii', 'export', 'edit_outcome'],
+      agents: ['view', 'edit_script', 'edit_integrations', 'publish', 'delete'],
+      campaigns: ['view', 'create', 'run', 'download', 'delete'],
+      action_needed: ['view', 'resolve', 'assign'],
+      team: ['view', 'invite', 'manage_roles', 'audit'],
+      settings: ['telephony', 'compliance', 'dnc'],
+    },
+  },
+  {
+    id: 'agent_designer',
+    label: 'Agent Designer',
+    legacy_role: 'campaign_manager',
+    agent_admin: true,
+    summary: 'Edits agent script, pre-call inputs, goals & tests; Tools, webhooks & live publish can be granted separately.',
+    default_pii: false,
+    permissions: {
+      overview: ['view'], metrics: ['view', 'quality'], console: ['call'],
+      calls: ['view', 'recording'],
+      agents: ['view', 'edit_script'],
+      campaigns: ['view'],
+      action_needed: ['view'],
+      team: [],
+      settings: [],
+    },
+  },
+  {
+    id: 'campaign_manager',
+    label: 'Campaign Manager',
+    legacy_role: 'campaign_manager',
+    agent_admin: false,
+    summary: 'Uploads spreadsheets, runs/pauses/stops campaigns in their groups, uses Call Console & works Action needed.',
+    default_pii: true,
+    permissions: {
+      overview: ['view'], metrics: ['view'], console: ['call'],
+      calls: ['view', 'recording', 'view_pii', 'export', 'edit_outcome'],
+      agents: ['view'],
+      campaigns: ['view', 'create', 'run', 'download'],
+      action_needed: ['view', 'resolve', 'assign'],
+      team: [],
+      settings: [],
+    },
+  },
+  {
+    id: 'followup_specialist',
+    label: 'Follow-up Specialist',
+    legacy_role: 'campaign_manager',
+    agent_admin: false,
+    summary: 'Works the Action needed queue, listens to call recordings, fixes phone numbers & updates outcomes.',
+    default_pii: true,
+    permissions: {
+      overview: ['view'], metrics: [], console: [],
+      calls: ['view', 'recording', 'view_pii', 'edit_outcome'],
+      agents: [],
+      campaigns: ['view'],
+      action_needed: ['view', 'resolve'],
+      team: [],
+      settings: [],
+    },
+  },
+  {
+    id: 'billing_admin',
+    label: 'Billing Admin',
+    legacy_role: 'user',
+    agent_admin: false,
+    summary: 'Manages workspace minutes/credits balance, top-up packs, auto-top-up, caps & phone numbers.',
+    default_pii: false,
+    permissions: {
+      overview: ['view'], metrics: [], console: [],
+      calls: [],
+      agents: [],
+      campaigns: [],
+      action_needed: [],
+      team: ['audit'],
+      settings: ['billing'],
+    },
+  },
+  {
+    id: 'viewer',
+    label: 'Viewer / Auditor',
+    legacy_role: 'user',
+    agent_admin: false,
+    summary: 'Read-only access to dashboards, call summaries & audit view. Phone numbers masked and exports disabled.',
+    default_pii: false,
+    permissions: {
+      overview: ['view'], metrics: ['view'], console: [],
+      calls: ['view'],
+      agents: [],
+      campaigns: ['view'],
+      action_needed: ['view'],
+      team: [],
+      settings: [],
+    },
+  },
+];
+
+const ORG_RBAC = new Map();
+function rbacStore(org = 'org_moglix') {
+  const k = org || 'org_moglix';
+  if (!ORG_RBAC.has(k)) {
+    ORG_RBAC.set(k, {
+      custom_roles: [],
+      user_meta: new Map(),
+      audit: [
+        { id: `aud_${k}_1`, at: new Date(Date.now() - 3 * 3600e3).toISOString(), actor: 'admin@example.com', action: 'Initialized workspace access policy', target: k },
+      ],
+    });
+  }
+  return ORG_RBAC.get(k);
+}
+function defaultPresetForUser(u) {
+  if (!u) return 'viewer';
+  if (u.platform_admin || u.role === 'org_admin') return u.user_id === 'u_admin' || u.user_id === 'u_rushil' ? 'org_owner' : 'ops_admin';
+  if (u.agent_admin) return 'agent_designer';
+  if (u.role === 'campaign_manager') return 'campaign_manager';
+  return 'viewer';
+}
+function userMetaFor(org, u) {
+  if (!u) return { role_preset: 'viewer', scope: { type: 'all', group_ids: [], agent_keys: [] }, view_pii: false, status: 'active' };
+  const store = rbacStore(org);
+  if (!store.user_meta.has(u.user_id)) {
+    const presetId = u.role_preset || defaultPresetForUser(u);
+    const preset = RBAC_PRESETS.find((r) => r.id === presetId) || RBAC_PRESETS[RBAC_PRESETS.length - 1];
+    const memberGroups = groups.filter((g) => g.org_id === org && g.member_ids.includes(u.user_id)).map((g) => g.group_id);
+    const localPart = String(u.email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    store.user_meta.set(u.user_id, {
+      display_name: u.display_name || localPart || 'Member',
+      role_preset: presetId,
+      scope: u.role === 'org_admin' || u.platform_admin ? { type: 'all', group_ids: [], agent_keys: [] } : { type: memberGroups.length ? 'groups' : 'all', group_ids: memberGroups, agent_keys: [] },
+      view_pii: u.view_pii !== undefined ? !!u.view_pii : !!preset.default_pii,
+      status: u.status || 'active',
+      invited_at: u.invited_at || null,
+      invite_link: u.invite_link || null,
+      last_active_at: new Date(Date.now() - 1800e3).toISOString(),
+    });
+  }
+  return store.user_meta.get(u.user_id);
+}
+function recordRbacAudit(org, actor, action, target = '') {
+  const s = rbacStore(org);
+  s.audit.unshift({ id: `aud_${randomUUID().slice(0, 8)}`, at: nowIso(), actor: actor || signedInEmail, action, target });
+  if (s.audit.length > 200) s.audit.length = 200;
+}
+function resolvedRolePerms(org, presetId) {
+  const s = rbacStore(org);
+  return RBAC_PRESETS.find((r) => r.id === presetId) || s.custom_roles.find((r) => r.id === presetId) || RBAC_PRESETS[RBAC_PRESETS.length - 1];
+}
+function orgUsersEnriched(org) {
+  return users.filter((u) => u.org_id === org || u.org_id === '*').map((u) => ({
+    ...u,
+    ...userMetaFor(org, u),
+    is_support: !!u.platform_admin,
+  }));
+}
+function userCanSeeCampaign(org, c) {
+  const u = me();
+  if (!u || u.platform_admin || u.org_id === '*') return true;
+  if (u.org_id !== org) return false;
+  if (u.role === 'org_admin') return true;
+  const meta = userMetaFor(org, u);
+  const sc = meta.scope || { type: 'all', group_ids: [], agent_keys: [] };
+  if (sc.type === 'agents' && Array.isArray(sc.agent_keys) && sc.agent_keys.length) {
+    return sc.agent_keys.includes(c.agent);
+  }
+  if (sc.type === 'groups' && Array.isArray(sc.group_ids) && sc.group_ids.length) {
+    const allowedGroups = groups.filter((g) => g.org_id === org && sc.group_ids.includes(g.group_id));
+    const allowedAgents = new Set(allowedGroups.flatMap((g) => g.agent_keys || []));
+    const allowedMembers = new Set(allowedGroups.flatMap((g) => g.member_ids || []));
+    const creatorId = users.find((x) => x.email.toLowerCase() === String(c.created_by || '').toLowerCase())?.user_id;
+    return c.created_by === u.email || allowedAgents.has(c.agent) || (creatorId && allowedMembers.has(creatorId));
+  }
+  return true;
+}
 
 // ── Agent settings added by PRD-ECHO-19 ──────────────────────────────────────
 // input_plan: how rows of a file become calls. retry: tries, gap and which outcomes to retry.
@@ -191,6 +393,7 @@ function agentDefaults(a) {
       id: 'fn_builtin_end_call',
       kind: 'builtin',
       builtin_type: 'end_call',
+      enabled: true,
       name: 'end_call',
       description: 'End the call after the goodbye has been spoken, or on a clear voicemail/IVR before any person spoke.',
       sip_headers: [{ key: '', value: '' }],
@@ -199,6 +402,7 @@ function agentDefaults(a) {
     {
       id: 'fn_custom_po_status',
       kind: 'custom',
+      enabled: true,
       name: 'check_po_dispatch_status',
       description: 'Fetch latest dispatch gatepass & ASN status from ERP during the call before confirming balances.',
       method: 'POST',
@@ -838,7 +1042,7 @@ function reportRow(c, x) {
 }
 function reportRows(org = 'org_moglix') {
   const out = [];
-  for (const c of campaigns) if ((c.org_id || 'org_moglix') === org && seesCampaign(c.campaign_id)) for (const x of c.contacts) out.push(reportRow(c, x));
+  for (const c of campaigns) if ((c.org_id || 'org_moglix') === org && seesCampaign(c.campaign_id) && userCanSeeCampaign(org, c)) for (const x of c.contacts) out.push(reportRow(c, x));
   for (const k of calls) if ((k.org_id || 'org_moglix') === org && !k.campaign_id && seesCampaign('console')) {
     const facts = { isTest: true, line: 'picked', talkSeconds: k.duration_seconds || 0, spoke: (k.num_turns || 0) > 0, result: contactCallResult(agentByKey(k.agent_key || k.agent), 'completed', k.outputs, k.context, k.call_id) };
     out.push({ id: k.call_id, call_id: k.call_id, campaign_id: 'console', call_date: k.started_at, uploaded_at: k.started_at, agent: agentByKey(k.agent_key || k.agent)?.label || k.agent, agent_key: k.agent_key || k.agent,
@@ -852,7 +1056,7 @@ function reportScope(q) {
   return { from: q.get('from') || (days ? new Date(Date.now() - days * 86400000).toISOString() : null), to: q.get('to') || null,
     agents: (q.get('agents') || '').split(',').filter(Boolean), includeTests: q.get('include_tests') === '1', campaign: q.get('campaign') || '', unit: q.get('unit') || '' };
 }
-const echoAgentsMeta = () => [...new Map(agents.map((a) => [a.key, { key: a.key, label: a.label, numberFields: [...new Set(a.input_variables.filter((v) => v.type === 'number').map((v) => v.key))],
+const echoAgentsMeta = (org = '') => [...new Map(agents.filter((a) => !org || belongsToOrg(a, org)).map((a) => [a.key, { key: a.key, label: a.label, numberFields: [...new Set(a.input_variables.filter((v) => v.type === 'number').map((v) => v.key))],
   columns: a.input_variables.filter((v) => v.type !== 'phone' && !/^contact_|email|name$/.test(v.key)).map((v) => ({ field: v.key, type: v.type })) }])).values()];
 
 /** Period, status chips and column filters, exactly as the Overview sends them (since, status, filters). */
@@ -1514,6 +1718,7 @@ function startConsoleCall(body, org = 'org_moglix') {
       contact_name: live.contact_name || a?.label || '',
     });
     calls.push(live);
+    credits.spend(live.org_id || 'org_moglix', 'test_call', `Console test call (${live.agent})`, Math.max(6, Math.ceil((live.duration_seconds || 30) / 60) * 6), live.call_id);
     liveCall = null;
   }, 1500 + (script.length + 1) * 1800 + 800);
   return id;
@@ -1595,26 +1800,178 @@ on('POST', '/api/auth/login', ({ res, body }) => {
     user_id: u?.user_id || 'u_admin',
   });
 }, { open: true });
-on('GET', '/api/me', ({ res }) => { const u = me(); json(res, 200, { user_id: u?.user_id || 'u_admin', email: signedInEmail, platform_admin: u ? u.platform_admin : true, agent_admin: u ? u.agent_admin : true, memberships: memberships() }); });
+on('GET', '/api/me', ({ res, q }) => {
+  const u = me();
+  const org = orgOf(q);
+  const meta = userMetaFor(org, u);
+  const resolved = resolvedRolePerms(org, meta.role_preset);
+  json(res, 200, {
+    user_id: u?.user_id || 'u_admin',
+    email: signedInEmail,
+    display_name: meta.display_name,
+    platform_admin: u ? u.platform_admin : true,
+    agent_admin: u ? u.agent_admin : true,
+    role_preset: meta.role_preset,
+    view_pii: meta.view_pii,
+    scope: meta.scope,
+    permissions: resolved.permissions,
+    memberships: memberships(),
+  });
+});
 
-// Team
-on('GET', '/api/orgs/:org/users', ({ res, p }) => json(res, 200, users.filter((u) => u.org_id === p.org || u.org_id === '*')));
+// Team & Granular RBAC
+function countOrgAdmins(org) {
+  return users.filter((x) => (x.org_id === org || x.org_id === '*') && x.role === 'org_admin').length;
+}
+on('GET', '/api/orgs/:org/users', ({ res, p }) => json(res, 200, orgUsersEnriched(p.org)));
 on('POST', '/api/orgs/:org/users', ({ res, body, p }) => {
   const email = String(body.email || '').trim().toLowerCase();
   if (!email) return fail(res, 400, 'Give a valid email');
   if (users.some((u) => u.email.toLowerCase() === email)) return fail(res, 409, 'That email is already a member');
-  const u = { user_id: `u_${randomUUID().slice(0, 8)}`, email, role: body.role || 'user', agent_admin: false, platform_admin: false, org_id: p.org };
-  users.push(u); json(res, 201, u);
+  const presetId = body.role_preset || (body.role === 'org_admin' ? 'ops_admin' : body.role === 'campaign_manager' ? 'campaign_manager' : 'viewer');
+  const preset = resolvedRolePerms(p.org, presetId);
+  const u = { user_id: `u_${randomUUID().slice(0, 8)}`, email, role: body.role || preset.legacy_role || 'user', agent_admin: !!preset.agent_admin, platform_admin: false, org_id: p.org, role_preset: presetId, display_name: body.display_name || undefined };
+  users.push(u);
+  const meta = userMetaFor(p.org, u);
+  if (body.scope) meta.scope = body.scope;
+  if (body.view_pii !== undefined) meta.view_pii = !!body.view_pii;
+  recordRbacAudit(p.org, signedInEmail, `Added ${email} as ${preset.label}`, email);
+  json(res, 201, { ...u, ...meta });
+});
+on('POST', '/api/orgs/:org/users/invite', ({ res, body, p }) => {
+  const email = String(body.email || '').trim().toLowerCase();
+  if (!email || !email.includes('@')) return fail(res, 400, 'Enter a valid work email address');
+  if (users.some((u) => u.email.toLowerCase() === email)) return fail(res, 409, 'That email is already a member');
+  const presetId = String(body.role_preset || 'campaign_manager');
+  const preset = resolvedRolePerms(p.org, presetId);
+  const uid = `u_${randomUUID().slice(0, 8)}`;
+  const inviteToken = randomUUID().slice(0, 10);
+  const u = {
+    user_id: uid, email, role: preset.legacy_role || 'user', agent_admin: !!preset.agent_admin,
+    platform_admin: false, org_id: p.org, role_preset: presetId,
+    display_name: String(body.display_name || '').trim() || undefined,
+    view_pii: body.view_pii !== undefined ? !!body.view_pii : !!preset.default_pii,
+    status: 'invited', invited_at: nowIso(), invite_link: `https://theruka7.github.io/echo_prototype/login?invite=${inviteToken}&email=${encodeURIComponent(email)}`,
+  };
+  users.push(u);
+  const meta = userMetaFor(p.org, u);
+  meta.scope = body.scope || { type: 'all', group_ids: [], agent_keys: [] };
+  if (Array.isArray(meta.scope.group_ids)) {
+    for (const gid of meta.scope.group_ids) {
+      const grp = groups.find((g) => g.group_id === gid && g.org_id === p.org);
+      if (grp && !grp.member_ids.includes(uid)) grp.member_ids.push(uid);
+    }
+  }
+  recordRbacAudit(p.org, signedInEmail, `Invited ${email} (${preset.label})`, email);
+  json(res, 201, { user: { ...u, ...meta }, invite_link: u.invite_link });
+});
+on('POST', '/api/orgs/:org/users/:user/resend', ({ res, p }) => {
+  const u = users.find((x) => x.user_id === p.user && x.org_id === p.org);
+  if (!u) return fail(res, 404, 'User not found');
+  const meta = userMetaFor(p.org, u);
+  meta.invited_at = nowIso();
+  meta.invite_link ||= `https://theruka7.github.io/echo_prototype/login?invite=${randomUUID().slice(0, 10)}&email=${encodeURIComponent(u.email)}`;
+  recordRbacAudit(p.org, signedInEmail, `Resent invite to ${u.email}`, u.email);
+  json(res, 200, { ...u, ...meta });
 });
 on('PATCH', '/api/orgs/:org/users/:user/role', ({ res, p, body }) => {
-  const u = users.find((x) => x.user_id === p.user && (x.org_id === p.org || x.org_id === '*')); if (!u) return fail(res, 404, 'User not found');
-  u.role = body.role; json(res, 200, u);
+  const u = users.find((x) => x.user_id === p.user && x.org_id === p.org);
+  if (!u) return fail(res, 404, 'User not found in this workspace');
+  if (me()?.user_id === u.user_id) return fail(res, 400, 'You cannot change your own role');
+  if (u.role === 'org_admin' && body.role !== 'org_admin' && countOrgAdmins(p.org) <= 1) {
+    return fail(res, 400, 'Every workspace must keep at least one administrator');
+  }
+  u.role = body.role;
+  const meta = userMetaFor(p.org, u);
+  meta.role_preset = body.role === 'org_admin' ? 'ops_admin' : body.role === 'campaign_manager' ? 'campaign_manager' : 'viewer';
+  recordRbacAudit(p.org, signedInEmail, `Changed role for ${u.email} to ${body.role}`, u.email);
+  json(res, 200, { ...u, ...meta });
+});
+on('PATCH', '/api/orgs/:org/users/:user/access', ({ res, p, body }) => {
+  const u = users.find((x) => x.user_id === p.user && x.org_id === p.org);
+  if (!u) return fail(res, 404, 'User not found in this workspace');
+  const meta = userMetaFor(p.org, u);
+  if (body.role_preset) {
+    const preset = resolvedRolePerms(p.org, body.role_preset);
+    if (me()?.user_id === u.user_id && preset.legacy_role !== 'org_admin') {
+      return fail(res, 400, 'You cannot demote yourself');
+    }
+    if (u.role === 'org_admin' && preset.legacy_role !== 'org_admin' && countOrgAdmins(p.org) <= 1) {
+      return fail(res, 400, 'Workspace must keep at least one Org Owner or Operations Admin');
+    }
+    meta.role_preset = preset.id;
+    u.role = preset.legacy_role || 'user';
+    u.agent_admin = !!preset.agent_admin;
+  }
+  if (body.scope && typeof body.scope === 'object') meta.scope = body.scope;
+  if ('view_pii' in body) meta.view_pii = !!body.view_pii;
+  if (body.display_name !== undefined) meta.display_name = String(body.display_name || '').trim() || meta.display_name;
+  recordRbacAudit(p.org, signedInEmail, `Updated access for ${u.email} (${meta.role_preset}, ${meta.scope?.type || 'all'})`, u.email);
+  json(res, 200, { ...u, ...meta });
 });
 on('DELETE', '/api/orgs/:org/users/:user', ({ res, p }) => {
   const i = users.findIndex((x) => x.user_id === p.user && x.org_id === p.org); if (i < 0) return fail(res, 404, 'User not found');
-  users.splice(i, 1); groups.forEach((g) => { g.member_ids = g.member_ids.filter((m) => m !== p.user); }); json(res, 200, {});
+  const target = users[i];
+  if (me()?.user_id === target.user_id) return fail(res, 400, 'You cannot remove yourself from the workspace');
+  if (target.role === 'org_admin' && countOrgAdmins(p.org) <= 1) return fail(res, 400, 'Workspace must keep at least one administrator');
+  users.splice(i, 1); groups.forEach((g) => { g.member_ids = g.member_ids.filter((m) => m !== p.user); });
+  recordRbacAudit(p.org, signedInEmail, `Removed ${target.email} from workspace`, target.email);
+  json(res, 200, {});
+});
+on('GET', '/api/orgs/:org/rbac', ({ res, p }) => {
+  const s = rbacStore(p.org);
+  const orgAgents = agents.filter((a) => belongsToOrg(a, p.org) && !a.archived_at).map((a) => ({ key: a.key, label: a.label }));
+  json(res, 200, {
+    presets: RBAC_PRESETS,
+    custom_roles: s.custom_roles,
+    users: orgUsersEnriched(p.org),
+    groups: groups.filter((g) => g.org_id === p.org),
+    agents: orgAgents,
+    audit_log: s.audit.slice(0, 60),
+  });
+});
+on('POST', '/api/orgs/:org/rbac/roles', ({ res, p, body }) => {
+  const label = String(body?.label || '').trim();
+  if (!label) return fail(res, 400, 'Give the custom role a name');
+  const s = rbacStore(p.org);
+  const id = `role_${randomUUID().slice(0, 6)}`;
+  const roleObj = {
+    id,
+    label,
+    custom: true,
+    legacy_role: body.legacy_role || 'campaign_manager',
+    agent_admin: !!(body.permissions?.agents?.includes('edit_script') || body.permissions?.agents?.includes('edit_integrations')),
+    summary: String(body.summary || 'Custom permission set configured by workspace admin').trim(),
+    default_pii: !!body.default_pii,
+    permissions: body.permissions || {},
+  };
+  s.custom_roles.push(roleObj);
+  recordRbacAudit(p.org, signedInEmail, `Created custom role "${label}"`, label);
+  json(res, 201, roleObj);
+});
+on('PUT', '/api/orgs/:org/rbac/roles/:id', ({ res, p, body }) => {
+  const s = rbacStore(p.org);
+  const r = s.custom_roles.find((x) => x.id === p.id);
+  if (!r) return fail(res, 404, 'Custom role not found');
+  if (body.label) r.label = String(body.label).trim();
+  if (body.summary !== undefined) r.summary = String(body.summary).trim();
+  if (body.permissions) r.permissions = body.permissions;
+  if ('default_pii' in body) r.default_pii = !!body.default_pii;
+  if (body.legacy_role) r.legacy_role = body.legacy_role;
+  r.agent_admin = !!(r.permissions?.agents?.includes('edit_script') || r.permissions?.agents?.includes('edit_integrations'));
+  recordRbacAudit(p.org, signedInEmail, `Updated custom role "${r.label}"`, r.label);
+  json(res, 200, r);
+});
+on('DELETE', '/api/orgs/:org/rbac/roles/:id', ({ res, p }) => {
+  const s = rbacStore(p.org);
+  const idx = s.custom_roles.findIndex((x) => x.id === p.id);
+  if (idx < 0) return fail(res, 404, 'Custom role not found');
+  const [rem] = s.custom_roles.splice(idx, 1);
+  recordRbacAudit(p.org, signedInEmail, `Deleted custom role "${rem.label}"`, rem.label);
+  json(res, 200, {});
 });
 on('PATCH', '/api/admin/users/:user/agent-admin', ({ res, p, body }) => {
+  if (!me()?.platform_admin) return fail(res, 403, 'Platform admin required');
   const u = users.find((x) => x.user_id === p.user); if (!u) return fail(res, 404, 'User not found');
   u.agent_admin = !!body.agent_admin; json(res, 200, u);
 });
@@ -1623,7 +1980,14 @@ on('POST', '/api/orgs/:org/groups', ({ res, body, p }) => {
   const g = { group_id: `g_${randomUUID().slice(0, 8)}`, org_id: p.org, name: body.name, created_by: me()?.user_id || 'u_admin', member_ids: [] };
   groups.push(g); json(res, 201, g);
 });
-on('PATCH', '/api/orgs/:org/groups/:g', ({ res, p, body }) => { const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found'); g.name = body.name; json(res, 200, g); });
+on('PATCH', '/api/orgs/:org/groups/:g', ({ res, p, body }) => {
+  const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found');
+  if (body.name !== undefined) g.name = body.name;
+  if (body.description !== undefined) g.description = String(body.description || '');
+  if (Array.isArray(body.agent_keys)) g.agent_keys = body.agent_keys;
+  recordRbacAudit(p.org, signedInEmail, `Updated team group "${g.name}"`, g.name);
+  json(res, 200, g);
+});
 on('DELETE', '/api/orgs/:org/groups/:g', ({ res, p }) => { const i = groups.findIndex((x) => x.group_id === p.g && x.org_id === p.org); if (i < 0) return fail(res, 404, 'Group not found'); groups.splice(i, 1); json(res, 200, {}); });
 on('POST', '/api/orgs/:org/groups/:g/members', ({ res, p, body }) => { const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found'); if (!g.member_ids.includes(body.userId)) g.member_ids.push(body.userId); json(res, 200, g); });
 on('DELETE', '/api/orgs/:org/groups/:g/members/:user', ({ res, p }) => { const g = groups.find((x) => x.group_id === p.g && x.org_id === p.org); if (!g) return fail(res, 404, 'Group not found'); g.member_ids = g.member_ids.filter((m) => m !== p.user); json(res, 200, g); });
@@ -1796,17 +2160,80 @@ on('GET', '/api/report', ({ res, q }) => {
   // The call log's search and column filters scope the whole report, so a multi-select pick changes the funnel too.
   const org = orgOf(q); const all = filterRows(reportRows(org), logFilters(q)); const sc = reportScope(q);
   const agentsAll = agentChoices(all.filter((r) => r.campaign_id !== 'console'), sc);
-  json(res, 200, callingReport(all, sc, { workspace: ORGS.find((o) => o.org_id === org)?.org_name || 'Moglix', agentsAll, unitsAvailable: unitsFor(scopeRows(all, { ...sc, agents: [] }), echoAgentsMeta()) }));
+  json(res, 200, callingReport(all, sc, { workspace: ORGS.find((o) => o.org_id === org)?.org_name || 'Moglix', agentsAll, unitsAvailable: unitsFor(scopeRows(all, { ...sc, agents: [] }), echoAgentsMeta(org)) }));
 });
 // One call page: every call list opens this, by report row id (a call id, or "campaign:contact" for rows without a call).
 function findReportRow(org, id) { const rows = reportRows(org); return { rows, row: rows.find((r) => r.id === id || `${r.campaign_id}:${r.primary_id}` === id || r.call_id === id) }; }
+function maskPhone(phone) {
+  const s = String(phone || '').trim();
+  if (!s) return '';
+  const digits = s.replace(/\D/g, '');
+  if (digits.length <= 4) return '••••';
+  const last4 = digits.slice(-4);
+  const sp = s.indexOf(' ');
+  const cc = s.startsWith('+') ? (sp > 0 && sp <= 4 ? s.slice(0, sp).trim() : s.slice(0, 3)) + ' ' : '';
+  const ccDigits = cc.replace(/\D/g, '').length;
+  const dots = '•'.repeat(Math.max(4, digits.length - 4 - ccDigits));
+  return `${cc}${dots} ${last4}`.trim();
+}
 function callDetail(org, id) {
   const { rows, row } = findReportRow(org, id); if (!row) return null;
   const c = campaigns.find((k) => k.campaign_id === row.campaign_id); const x = c?.contacts.find((k) => k.primary_id === row.primary_id);
   const call = row.call_id ? callById(row.call_id) : null; const agent = agentByKey(row.agent_key);
   const labels = new Map((agent?.output_variables || []).map((v) => [v.key, v.label || v.key]));
   const outs = x?.outputs || call?.outputs || {};
+  const ctx = x?.context || call?.context || {};
+  const sec = securityView(org);
+  const curU = me();
+  const curMeta = curU ? userMetaFor(org, curU) : null;
+  const piiCats = agent?.pii_config?.inherit === false ? (agent.pii_config.categories || []) : (sec.pii_categories || []);
+  const policyRedacted = agent?.pii_config?.inherit === false
+    ? piiCats.includes('phone_number')
+    : Boolean(sec.pii_redaction && (sec.mask_numbers_for_viewers || piiCats.includes('phone_number')));
+  const userCannotViewPii = curMeta && !curU.platform_admin && curMeta.view_pii === false;
+  const piiRedacted = policyRedacted || userCannotViewPii;
+  const enrs = agent ? agentEnrichments(agent) : [];
+  let enrichment = null;
+  if (enrs.length) {
+    const matched = enrs.find((e) => e.lookup_key && ctx[e.lookup_key] !== undefined && String(ctx[e.lookup_key]).trim() !== '') || enrs[0];
+    if (matched) {
+      enrichment = {
+        used: true,
+        field: matched.lookup_key || 'supplier_id',
+        value: String(ctx[matched.lookup_key] ?? row.primary_id ?? ''),
+        name: matched.name || 'Input Enrichment',
+        mode: matched.mode === 'fanout' ? 'fanout' : 'single',
+        enriched_fields: [
+          ...(matched.common_fields || []),
+          ...(matched.mode === 'fanout' ? (matched.fanout_fields || []) : []),
+        ],
+      };
+    }
+  } else if ((ctx.supplier_id || ctx.plant_id) && agent?.data_enrichment?.enabled) {
+    const fk = ctx.plant_id ? 'plant_id' : 'supplier_id';
+    enrichment = {
+      used: true,
+      field: fk,
+      value: String(ctx[fk] || row.primary_id || ''),
+      name: agent.data_enrichment.name || 'Input Enrichment',
+      mode: agent.data_enrichment.mode === 'fanout' ? 'fanout' : 'single',
+      enriched_fields: [
+        ...(agent.data_enrichment.common_fields || []),
+        ...(agent.data_enrichment.mode === 'fanout' ? (agent.data_enrichment.fanout_fields || []) : []),
+      ],
+    };
+  }
+  const safeId = String(row.call_id || row.id || 'call').replace(/[^A-Za-z0-9_-]+/g, '_');
   return { ...row, ...neighbours(rows, row), email: row.email, dials_count: (x?.attempts_detail || []).length || (call ? 1 : 0),
+    pii_redacted: piiRedacted,
+    display_phone: piiRedacted ? maskPhone(row.phone) : row.phone,
+    enrichment,
+    files: {
+      has_recording: !!(call && call.duration_seconds),
+      has_transcript: (call?.events || []).some((e) => e.kind === 'AGENT_TURN' || e.kind === 'USER_TURN'),
+      input_file_name: `${safeId}_input_before_conversion.xlsx`,
+      output_file_name: `${safeId}_output_after_conversion.xlsx`,
+    },
     answers: Object.entries(outs).filter(([, v]) => v !== '' && v != null).map(([k, v]) => ({
       key: k,
       label: labels.get(k) || k.replace(/_/g, ' '),
@@ -1816,7 +2243,7 @@ function callDetail(org, id) {
             : v.join(', '))
         : typeof v === 'object' ? JSON.stringify(v) : String(v),
     })),
-    inputs: Object.entries(x?.context || call?.context || {}).filter(([, v]) => v !== '' && v != null && typeof v !== 'object').map(([k, v]) => ({ key: k, value: String(v) })),
+    inputs: Object.entries(ctx).filter(([, v]) => v !== '' && v != null && typeof v !== 'object').map(([k, v]) => ({ key: k, value: String(v) })),
     transcript: (call?.events || []).filter((e) => e.kind === 'AGENT_TURN' || e.kind === 'USER_TURN').map((e) => ({ who: e.kind === 'AGENT_TURN' ? 'Agent' : 'Caller', text: e.text, at: e.ts || null })),
     has_audio: !!(call && call.duration_seconds), audio_path: call && call.duration_seconds ? `/webrtc/recording/${call.call_id}` : null,
     dials: (x?.attempts_detail || []).map((a, i) => {
@@ -1832,7 +2259,7 @@ function callDetail(org, id) {
       return { n: i + 1, at: a.started_at, ring_seconds: a.ring_seconds ?? null, talk_seconds: a.stream?.connected ? a.talk_seconds ?? null : 0, result, provider: prov.join(' · ') };
     }),
     rows: x?.items?.length ? rowStates(c, x).map((r) => ({ n: r.n, row: r.row, say: r.say, state: r.state, state_label: ROW_STATES[r.state], saved_second: r.saved_second, answer: r.answer || {} })) : [],
-    goal_evaluation: agent?.goal_config ? evaluateCallGoals(agent.goal_config, outs, x?.context || call?.context || {}) : null,
+    goal_evaluation: agent?.goal_config ? evaluateCallGoals(agent.goal_config, outs, ctx) : null,
     timeline: [], outcome_options: ANSWERED_REASONS, product: 'echo' };
 }
 // ── Shared screens (phase 3): campaigns, follow ups, new campaign. Same paths and shapes as the Clarix mock. ──
@@ -1868,7 +2295,8 @@ function campaignGoalsPayload(cObj) {
 const campaignScope = (q) => ({ from: q.get('from') || null, to: q.get('to') || null, state: q.get('state') || 'all', q: q.get('q') || '' });
 on('GET', '/api/report/campaigns', async ({ res, q }) => {
   await releaseDue();
-  const all = reportRows(orgOf(q)); const metas = statsByAgent(echoAgentsMeta());
+  const org = orgOf(q);
+  const all = reportRows(org); const metas = statsByAgent(echoAgentsMeta(org));
   const list = filterCampaigns(campaignSummaries(all), campaignScope(q)).map((c) => ({
     ...c,
     stats: campaignStats(all.filter((r) => r.campaign_id === c.campaign_id), metas.find((m) => m.agent === c.agent_key)?.stats || []),
@@ -1972,7 +2400,21 @@ function sheetFor(a, r, filename, injectDummy = true) {
 on('POST', '/api/report/new-campaign/check', ({ res, q, req, raw }) => {
   const a = agentByKey(q.get('agent')); if (!a) return fail(res, 400, 'Pick an agent'); const form = multipart(req, raw); if (!form.file?.content) return fail(res, 400, 'Choose a file');
   let r; try { r = newCampaignRows(a, form); } catch { return fail(res, 400, 'Could not read that spreadsheet'); }
-  json(res, 200, sheetFor(a, r, form.file.filename));
+  const resObj = sheetFor(a, r, form.file.filename);
+  const org = orgOf(q);
+  const w = credits.view(org);
+  const estimated_minutes = Math.max(1, Math.round((resObj.calls || 0) * 2.5));
+  json(res, 200, {
+    ...resObj,
+    estimated_minutes,
+    estimated_credits: estimated_minutes * (w.minutes_rate || 6),
+    wallet: {
+      balance: w.balance,
+      minutes_remaining: w.minutes_remaining,
+      low: w.low,
+      low_minutes_at: w.low_minutes_at,
+    },
+  });
 });
 on('POST', '/api/report/new-campaign/recheck', ({ res, q, body }) => {
   const a = agentByKey(q.get('agent')); if (!a) return fail(res, 400, 'Pick an agent');
@@ -2013,9 +2455,11 @@ on('POST', '/api/report/new-campaign/bad-rows.xlsx', ({ res, body }) => {
 });
 on('POST', '/api/report/new-campaign/start', ({ res, q, req, raw }) => {
   const a = agentByKey(q.get('agent')); if (!a) return fail(res, 400, 'Pick an agent'); const form = multipart(req, raw); if (!form.file?.content) return fail(res, 400, 'Choose a file');
+  const org = orgOf(q);
+  if (credits.view(org).balance <= 0) return fail(res, 402, 'The workspace is out of minutes/credits. Top up in Settings → Billing & Minutes to start calling.');
   let r; try { r = newCampaignRows(a, form); } catch { return fail(res, 400, 'Could not read that spreadsheet'); }
   const calls = sheetFor(a, r, form.file.filename, false).will_dial; if (!calls) return fail(res, 400, 'No valid calls in this file');
-  const plan = planStart({ agents: planAgents(q), agent: a.key, label: a.label, calls, when: form.when, country: form.country || 'IN', org: orgOf(q) }); if (plan.error) return fail(res, 400, plan.error);
+  const plan = planStart({ agents: planAgents(q), agent: a.key, label: a.label, calls, when: form.when, country: form.country || 'IN', org }); if (plan.error) return fail(res, 400, plan.error);
   if (plan.later) { pendingStarts.push({ at: Date.parse(plan.est.starts_at), run: () => launchCampaign(a, form, r) }); return json(res, 200, { campaign_id: null, dialled: 0, scheduled: true, ...plan.est }); }
   json(res, 200, { ...launchCampaign(a, form, r), scheduled: false, ...plan.est });
 });
@@ -2079,6 +2523,7 @@ on('PUT', '/api/report/alerts', (ctx) => { saveAlerts(ctx.body?.rules); campaign
 on('POST', '/api/report/campaigns/:id/resume', (ctx) => {
   const mine = reportRows(orgOf(ctx.q)).filter((r) => r.campaign_id === ctx.p.id && r.call_status && !['Bad data', 'Internal test call', 'In progress'].includes(r.call_status));
   const camp = campaignById(ctx.p.id); if (!camp) return fail(ctx.res, 404, 'Campaign not found');
+  if (credits.view(camp.org_id || orgOf(ctx.q)).balance <= 0) return fail(ctx.res, 402, 'The workspace is out of minutes/credits. Top up in Settings → Billing & Minutes to resume calling.');
   const wasPaused = camp.paused || resumeCampaign(ctx.p.id, mine.length);
   if (!wasPaused) return fail(ctx.res, 400, 'This campaign is not paused');
   camp.paused = false;
@@ -2121,7 +2566,11 @@ on('POST', '/api/report/follow-ups/actions/bulk', (ctx) => { const b = ctx.body 
 on('GET', '/api/report/supplier/:phone', (ctx) => { const org = orgOf(ctx.q); const all = scopeRows(reportRows(org), reportScope(ctx.q)); if (isDeleted(ctx.p.phone, org)) return fail(ctx.res, 404, 'This contact was deleted');
   const acts = ['you', 'agent'].flatMap((lane) => actionNeeded(all, { lane, q: String(ctx.p.phone).replace(/\D/g, '').slice(-10), me: ME(), org }).rows);
   const v = supplierView(all, ctx.p.phone, acts, org); v ? json(ctx.res, 200, v) : fail(ctx.res, 404, 'No calls to this number'); });
-on('GET', '/api/report/security', (ctx) => json(ctx.res, 200, { ...securityView(orgOf(ctx.q)), people: PEOPLE }));
+on('GET', '/api/report/security', (ctx) => {
+  const org = orgOf(ctx.q);
+  const orgEmails = orgUsersEnriched(org).filter((u) => !u.platform_admin).map((u) => u.email);
+  json(ctx.res, 200, { ...securityView(org), people: orgEmails.length ? orgEmails : PEOPLE });
+});
 // Team and access: org, sub-orgs, teams, people and roles. ?as= previews the screen as another person.
 const accessAs = (q) => q.get('as') || accessActorFor(ME());
 const accessReply = (ctx, r) => (r.error ? fail(ctx.res, 400, r.error) : json(ctx.res, 200, { ...accessView(accessAs(ctx.q)), note: r.note || '' }));
@@ -2150,6 +2599,52 @@ on('GET', '/api/report/follow-ups/actions/export.xlsx', (ctx) => {
   file(ctx.res, writeXlsx([ACTION_COLUMNS.map(([, l]) => l), ...d.rows.map((r) => ACTION_COLUMNS.map(([k]) => cell(r, k)))], "Action needed"), XLSX, `action-needed-${o.lane}.xlsx`);
 });
 on('GET', '/api/report/call/:id', ({ res, p, q }) => { const d = callDetail(orgOf(q), p.id); d ? json(res, 200, d) : fail(res, 404, 'Call not found'); });
+on('GET', '/api/report/call/:id/input.xlsx', ({ res, p, q }) => {
+  const { row } = findReportRow(orgOf(q), p.id);
+  if (!row) return fail(res, 404, 'Call not found');
+  const c = campaigns.find((k) => k.campaign_id === row.campaign_id);
+  const x = c?.contacts.find((k) => k.primary_id === row.primary_id);
+  const call = row.call_id ? callById(row.call_id) : null;
+  const ctx = x?.context || call?.context || {};
+  const rawList = x?.items?.length
+    ? x.items.map((it) => ({ ...ctx, ...(it.values || it.ctx || {}) }))
+    : [Object.keys(ctx).length ? ctx : { caller_name: row.caller_name || '', phone: row.phone || '' }];
+  const cols = [...new Set(rawList.flatMap((r) => Object.keys(r || {}).filter((k) => !k.startsWith('_') && (typeof r[k] !== 'object' || r[k] === null))))];
+  const safeId = String(row.call_id || row.id || 'call').replace(/[^A-Za-z0-9_-]+/g, '_');
+  file(res, writeXlsx([cols, ...rawList.map((r) => cols.map((k) => r[k] ?? ''))], 'Input (Before Conversion)'), XLSX, `${safeId}_input_before_conversion.xlsx`);
+});
+on('GET', '/api/report/call/:id/output.xlsx', ({ res, p, q }) => {
+  const { row } = findReportRow(orgOf(q), p.id);
+  if (!row) return fail(res, 404, 'Call not found');
+  const c = campaigns.find((k) => k.campaign_id === row.campaign_id);
+  const x = c?.contacts.find((k) => k.primary_id === row.primary_id);
+  const call = row.call_id ? callById(row.call_id) : null;
+  const agent = agentByKey(row.agent_key);
+  const safeId = String(row.call_id || row.id || 'call').replace(/[^A-Za-z0-9_-]+/g, '_');
+  if (c && x) {
+    const singleC = { ...c, contacts: [x], skipped_rows: [] };
+    const fileRes = fileWithAnswers(singleC);
+    const conv = runOutputConverter(agent, singleC, [], fileRes, agent?.converters?.output || {});
+    if (conv.mode !== 'none' && Array.isArray(conv.sheet_views) && conv.sheet_views.length) {
+      const sheet = conv.sheet_views.find((s) => /consolidated line|call report|all results|original_columns|results/i.test(s.name)) || conv.sheet_views[0];
+      const cols = sheet.columns || [];
+      const rows = sheet.rows || [];
+      file(res, writeXlsx([cols, ...rows.map((r) => cols.map((k) => r[k] ?? ''))], sheet.name.slice(0, 31) || 'Output'), XLSX, `${safeId}_output_after_conversion.xlsx`);
+      return;
+    }
+    if (Array.isArray(conv.rows) && conv.rows.length) {
+      const cols = conv.columns || fileRes.head;
+      file(res, writeXlsx([cols, ...conv.rows.map((r) => cols.map((k) => r[k] ?? ''))], 'Output (After Conversion)'), XLSX, `${safeId}_output_after_conversion.xlsx`);
+      return;
+    }
+    file(res, writeXlsx([fileRes.head, ...fileRes.rows.map((r) => fileRes.head.map((k) => r[k] ?? ''))], 'Output (After Conversion)'), XLSX, `${safeId}_output_after_conversion.xlsx`);
+    return;
+  }
+  const flatOuts = Object.fromEntries(Object.entries(call?.outputs || {}).map(([k, v]) => [k, typeof v === 'object' && v !== null ? JSON.stringify(v) : v]));
+  const rec = { ...(call?.context || {}), caller_name: row.caller_name || '', call_status: row.call_status || '', status_reason: row.status_reason || '', summary: row.summary || '', ...flatOuts };
+  const cols = Object.keys(rec);
+  file(res, writeXlsx([cols, cols.map((k) => rec[k] ?? '')], 'Output (After Conversion)'), XLSX, `${safeId}_output_after_conversion.xlsx`);
+});
 // Next steps on the call page: the retry plan and WhatsApp / email messages (the demo records them, it does not send).
 on('GET', '/api/report/call/:id/steps', ({ res, p, q }) => { const org = orgOf(q); const { row } = findReportRow(org, p.id); row ? json(res, 200, callSteps(row, org)) : fail(res, 404, 'Call not found'); });
 on('POST', '/api/report/call/:id/messages', ({ res, p, q, body }) => { const org = orgOf(q); const { row } = findReportRow(org, p.id); if (!row) return fail(res, 404, 'Call not found');
@@ -2162,9 +2657,9 @@ on('PATCH', '/api/report/call/:id/outcome', ({ res, p, q, body }) => {
   json(res, 200, callDetail(orgOf(q), p.id));
 });
 // ── Custom stats per agent, column values, follow-up checklist, tasks (same in Echo and Clarix) ──
-on('GET', '/api/report/agent-stats', ({ res, q }) => ((d) => json(res, 200, d))(statsByAgent(echoAgentsMeta())));
-on('PUT', '/api/report/agent-stats/:agent', ({ res, p, body }) => {
-  const a = (echoAgentsMeta()).find((x) => x.key === p.agent); if (!a) return ((c, m) => fail(res, c, m))(404, 'Agent not found');
+on('GET', '/api/report/agent-stats', ({ res, q }) => ((d) => json(res, 200, d))(statsByAgent(echoAgentsMeta(orgOf(q)))));
+on('PUT', '/api/report/agent-stats/:agent', ({ res, p, q, body }) => {
+  const a = echoAgentsMeta(orgOf(q)).find((x) => x.key === p.agent); if (!a) return ((c, m) => fail(res, c, m))(404, 'Agent not found');
   setAgentMetrics(a, body?.stats);
   ((d) => json(res, 200, d))(statsByAgent([a])[0]);
 });
@@ -2314,14 +2809,14 @@ on('POST', '/api/agents', ({ res, body, q }) => {
     synced_platform: null, sync_status: null, sync_last_error: null, synced_at: null, created_at: nowIso(), updated_at: nowIso(), updated_by: signedInEmail,
   };
   agentDefaults(a);
-  if (from) for (const k of ['input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'enrichment_ids', 'converters']) a[k] = structuredClone(from[k]);
+  if (from) for (const k of ['input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'post_call_integrations', 'data_enrichment', 'enrichment_ids', 'converters']) a[k] = structuredClone(from[k]);
   agents.unshift(a); json(res, 201, { agent: a });
 });
 on('GET', '/api/agents/:key', ({ res, p }) => { const a = agentByKey(p.key); a ? json(res, 200, { agent: a }) : fail(res, 404, 'Agent not found'); });
 on('PUT', '/api/agents/:key', ({ res, p, body }) => {
   const a = agentByKey(p.key); if (!a) return fail(res, 404, 'Agent not found');
   if (body.ozonetel_campaign && foreignLine(body.ozonetel_campaign, a.org_id || 'org_moglix')) return fail(res, 403, 'That calling line belongs to another workspace. Pick one of this workspace\'s own lines.');
-  for (const k of ['label', 'description', 'voice', 'ozonetel_campaign', 'ozonetel_type', 'primary_id_key', 'primary_id_label', 'input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'data_enrichment', 'enrichment_ids', 'converters']) if (k in body) a[k] = body[k];
+  for (const k of ['label', 'description', 'voice', 'ozonetel_campaign', 'ozonetel_type', 'primary_id_key', 'primary_id_label', 'input_plan', 'retry', 'references', 'kb', 'pii_config', 'guardrails', 'lookups', 'engine', 'goals', 'goal_config', 'optional_tools', 'tool_policy', 'tool_functions', 'code_tools', 'webhook', 'mcps', 'whatsapp', 'post_call_integrations', 'data_enrichment', 'enrichment_ids', 'converters']) if (k in body) a[k] = body[k];
   if ('sync_target' in body) {
     a.sync_target = body.sync_target || { type: 'none', url: '' };
     a.synced_platform = a.sync_target.type === 'none' ? null : a.sync_target.type;
@@ -2480,6 +2975,10 @@ on('POST', '/api/enrichments', ({ res, q, body }) => {
     fanout_field: String(body?.fanout_field || 'spocs').trim() || 'spocs',
     fanout_fields: Array.isArray(body?.fanout_fields) ? body.fanout_fields.map((s) => String(s || '').trim()).filter(Boolean) : [],
     sample_lookup_value: String(body?.sample_lookup_value || '').trim(),
+    setup_mode: body?.setup_mode === 'script' ? 'script' : 'visual',
+    script_format: body?.script_format === 'yaml' || body?.script_format === 'json' ? body.script_format : 'python',
+    script_code: String(body?.script_code || ''),
+    script_filename: String(body?.script_filename || ''),
     created_at: nowIso(),
     updated_at: nowIso(),
   };
@@ -2494,7 +2993,7 @@ on('PUT', '/api/enrichments/:id', ({ res, p, q, body }) => {
   if (body?.webhook_url && !/^https?:\/\/\S+/i.test(String(body.webhook_url).trim())) {
     return fail(res, 400, 'Enter a valid http:// or https:// webhook URL');
   }
-  for (const k of ['name', 'description', 'mode', 'lookup_key', 'webhook_url', 'method', 'auth_header', 'common_fields', 'fanout_field', 'fanout_fields', 'sample_lookup_value']) {
+  for (const k of ['name', 'description', 'mode', 'lookup_key', 'webhook_url', 'method', 'auth_header', 'common_fields', 'fanout_field', 'fanout_fields', 'sample_lookup_value', 'setup_mode', 'script_format', 'script_code', 'script_filename']) {
     if (k in (body || {})) item[k] = body[k];
   }
   item.updated_at = nowIso();
@@ -2823,6 +3322,7 @@ on('POST', '/api/campaigns/:id/upload', ({ res, p, q, req, raw: buf }) => {
 });
 on('POST', '/api/campaigns/:id/dial', ({ res, p }) => {
   const c = campaignById(p.id); if (!c) return fail(res, 404, 'Campaign not found');
+  if (credits.view(c.org_id || 'org_moglix').balance <= 0) return fail(res, 402, 'The workspace is out of credits. Buy credits to start calling.');
   json(res, 200, { dialled: dialCampaign(c), ozonetel_campaign: agentByKey(c.agent)?.ozonetel_campaign || '' });
 });
 // Pause holds every call not yet placed; resume places them again (and any retry that came due while paused).
@@ -2835,6 +3335,7 @@ on('POST', '/api/campaigns/:id/pause', ({ res, p }) => {
 on('POST', '/api/campaigns/:id/resume', ({ res, p }) => {
   const c = campaignById(p.id); if (!c) return fail(res, 404, 'Campaign not found');
   if (!c.paused) return fail(res, 409, 'This campaign is not paused');
+  if (credits.view(c.org_id || 'org_moglix').balance <= 0) return fail(res, 402, 'The workspace is out of credits. Buy credits to resume calling.');
   c.paused = false;
   const waiting = c.contacts.filter((r) => ['pending', 'queued', 'dialled', 'scheduled'].includes(r.status) || (r.status === 'retry_scheduled' && Date.parse(r.next_attempt_at || 0) <= Date.now()));
   waiting.forEach((r, i) => setTimeout(() => placeCampaignCall(c, r), (800 + i * 400) * WAIT_SCALE));
@@ -3079,7 +3580,9 @@ on('GET', '/ozonetel/campaigns', ({ res, q }) => json(res, 200, { campaigns: OZN
 on('POST', '/ozonetel/start_call', ({ res, q, body }) => {
   if (!agentByKey(body.agent)) return fail(res, 400, 'Unknown agent');
   if (liveCall) return fail(res, 409, 'A call is already running');
-  const id = startConsoleCall(body, orgOf(q));
+  const org = orgOf(q);
+  if (credits.view(org).balance <= 0) return fail(res, 402, 'The workspace is out of minutes/credits. Top up in Settings → Billing & Minutes to place test calls.');
+  const id = startConsoleCall(body, org);
   json(res, 200, { status: 'success', custom_sid: id });
 });
 on('POST', '/webrtc/start_call', ({ res }) => fail(res, 501, 'Browser calls need the real voice backend; the local mock only simulates phone calls'));
@@ -3103,17 +3606,35 @@ function rbacBlock(method, pathname, effectiveOrg) {
   if (!u || u.platform_admin) return '';
   const role = u.org_id === '*' ? 'org_admin' : (u.org_id === effectiveOrg ? u.role : null);
   if (!role) return 'You do not have access to this workspace';
+  const meta = userMetaFor(effectiveOrg, u);
+  const perms = resolvedRolePerms(effectiveOrg, meta.role_preset)?.permissions || {};
   const agentAdmin = !!u.agent_admin;
   const isRead = method === 'GET';
   const isExportPost = method === 'POST' && /\/(export|bad-rows\.xlsx)/.test(pathname);
+  if (/^\/api\/admin\//.test(pathname)) {
+    return 'Platform admin access is required';
+  }
+  if (/^\/api\/orgs\/[^/]+\/(credits|numbers)/.test(pathname) && !isRead) {
+    const canBilling = role === 'org_admin' || (Array.isArray(perms.settings) && perms.settings.includes('billing'));
+    if (!canBilling) return 'Billing, credits, and number purchases require Org Owner or Billing Admin access';
+    return '';
+  }
   if (/^\/api\/(agents|ai\/agent-builder)(\/|$)/.test(pathname) && pathname !== '/api/agents/schema' && pathname !== '/api/agents/meta') {
     if (role !== 'org_admin' && !agentAdmin) return 'Agent setup is restricted to admins';
   }
   if (/^\/api\/report\/retry-rules\//.test(pathname) && !isRead && role !== 'org_admin' && !agentAdmin) {
     return 'Retry rules can only be changed by admins';
   }
-  if (/^\/api\/orgs\/[^/]+\/(users|groups|integrations|telephony|requests)/.test(pathname) || /^\/api\/admin\//.test(pathname) || (/^\/api\/access/.test(pathname) && !isRead)) {
-    if (role !== 'org_admin') return 'Organization administration requires an admin role';
+  if (/^\/api\/orgs\/[^/]+\/(users|groups|integrations|telephony|requests|rbac)/.test(pathname) && !isRead) {
+    const canTeam = role === 'org_admin' || (Array.isArray(perms.team) && (perms.team.includes('invite') || perms.team.includes('manage_roles')));
+    if (!canTeam) return 'Organization administration requires an admin role';
+  }
+  if (/^\/api\/orgs\/[^/]+\/(users|groups|rbac)/.test(pathname) && isRead && role !== 'org_admin') {
+    const canViewTeam = Array.isArray(perms.team) && (perms.team.includes('view') || perms.team.includes('audit'));
+    if (!canViewTeam) return 'Organization administration requires an admin role';
+  }
+  if ((/^\/api\/(report\/)?access/.test(pathname) && !isRead) && role !== 'org_admin') {
+    return 'Organization administration requires an admin role';
   }
   if ((/^\/api\/orgs\/[^/]+\/(settings|data-policy)/.test(pathname) || /^\/api\/report\/(calling-rules|dnc|test-numbers|alerts|security)/.test(pathname)) && !isRead && role !== 'org_admin') {
     return 'Workspace settings can only be changed by admins';
@@ -3129,7 +3650,7 @@ function tenantBlock(pathname, p, q, body, effectiveOrg) {
     const a = agents.find((x) => x.key === p.key);
     if (a && !belongsToOrg(a, effectiveOrg)) return 'Agent belongs to another workspace';
   }
-  if (p.id && /^\/api\/report\/campaigns\//.test(pathname)) {
+  if (p.id && /^\/api\/(report\/)?campaigns\//.test(pathname)) {
     const c = campaignById(p.id);
     if (c && !belongsToOrg(c, effectiveOrg)) return 'Campaign belongs to another workspace';
   }

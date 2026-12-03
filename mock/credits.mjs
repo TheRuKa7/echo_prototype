@@ -20,6 +20,7 @@ export const PACKS = [
   { key: 'scale', label: 'Scale', credits: 500000, bonus: 75000, price: 500000, fits: 'About 64,000 answered lines' },
 ];
 const DEPOSIT = 5000;
+const MINUTES_RATE = 6;
 const price = (k) => PRICES.find((p) => p.key === k)?.credits ?? 0;
 const AVAILABLE = [
   { number: '+91 22 4890 1120', region: 'Mumbai', kind: 'Local' }, { number: '+91 22 4890 1146', region: 'Mumbai', kind: 'Local' },
@@ -35,6 +36,7 @@ export function registerCredits({ on, json, fail, campaigns, agentByKey, orgOf, 
     if (!wallets.has(org)) {
       wallets.set(org, {
         auto_topup: { on: false, pack: 'growth', below: 10000 }, low_at: 10000,
+        caps: { per_campaign_minutes: 0, per_team_minutes: 0 },
         entries: [
           { id: 'e1', at: day(24), kind: 'purchase', group: 'Bought', label: 'Growth pack', credits: 110000, by: 'admin@example.com', note: 'Includes 10,000 bonus credits' },
           { id: 'e2', at: day(23), kind: 'number', group: 'Numbers', label: 'Phone number 080 0000 0101, one month', credits: -999, by: 'admin@example.com' },
@@ -72,14 +74,45 @@ export function registerCredits({ on, json, fail, campaigns, agentByKey, orgOf, 
     const usage = {};
     for (const e of ledger) if (e.credits < 0 && Date.parse(e.at) >= since) usage[e.group] = (usage[e.group] || 0) - e.credits;
     const held = w.requests.filter((r) => r.status === 'accepted' || r.status === 'in_progress').reduce((n, r) => n + Math.max(0, (r.quote || 0) - r.deposit), 0);
-    return { balance, low: balance < w.low_at, low_at: w.low_at, auto_topup: w.auto_topup, prices: PRICES, packs: PACKS, usage_30d: usage, ledger: ledger.slice(0, 60), held, requests: w.requests, numbers: w.numbers };
+    const used30Credits = Object.values(usage).reduce((s, n) => s + Number(n || 0), 0);
+    const minutesRemaining = Math.max(0, Math.floor(balance / MINUTES_RATE));
+    const minutesUsed30d = Math.round(used30Credits / MINUTES_RATE);
+    const boughtCredits = ledger.filter((e) => e.credits > 0).reduce((s, e) => s + e.credits, 0);
+    const minutesIncluded = Math.max(minutesRemaining + minutesUsed30d, Math.floor(boughtCredits / MINUTES_RATE));
+    return {
+      balance, low: balance < w.low_at, low_at: w.low_at, auto_topup: w.auto_topup, prices: PRICES, packs: PACKS,
+      usage_30d: usage, ledger: ledger.slice(0, 60), held, requests: w.requests, numbers: w.numbers,
+      minutes_rate: MINUTES_RATE, cost_per_min_inr: MINUTES_RATE,
+      minutes_remaining: minutesRemaining, minutes_used_30d: minutesUsed30d, minutes_included: minutesIncluded,
+      low_minutes_at: Math.floor((w.low_at || 10000) / MINUTES_RATE),
+      caps: w.caps || { per_campaign_minutes: 0, per_team_minutes: 0 },
+    };
   }
-  /** Spend from the wallet; refuses when there is not enough. Returns the entry or null. */
+  /** Spend from the wallet; triggers auto-top-up when configured and refuses when balance is still short. */
   function spend(org, kind, label, credits, ref) {
-    const v = view(org);
+    const w = wallet(org);
+    let v = view(org);
+    if (credits > v.balance && w.auto_topup?.on) {
+      const pack = PACKS.find((x) => x.key === w.auto_topup.pack) || PACKS[1];
+      w.entries.push({
+        id: randomUUID().slice(0, 8), at: nowIso(), kind: 'purchase', group: 'Bought',
+        label: `Auto top-up: ${pack.label} pack`, credits: pack.credits + pack.bonus, by: 'auto-topup@system',
+        note: `Triggered automatically below ${Number(w.auto_topup.below || 10000).toLocaleString('en-IN')} credits`,
+      });
+      v = view(org);
+    }
     if (credits > v.balance) return null;
     const e = { id: randomUUID().slice(0, 8), at: nowIso(), kind, group: PRICES.find((p) => p.key === kind)?.group || 'Other', label, credits: -credits, by: who(), ref };
-    wallet(org).entries.push(e); return e;
+    w.entries.push(e);
+    if (w.auto_topup?.on && (v.balance - credits) < Number(w.auto_topup.below || 10000)) {
+      const pack = PACKS.find((x) => x.key === w.auto_topup.pack) || PACKS[1];
+      w.entries.push({
+        id: randomUUID().slice(0, 8), at: nowIso(), kind: 'purchase', group: 'Bought',
+        label: `Auto top-up: ${pack.label} pack`, credits: pack.credits + pack.bonus, by: 'auto-topup@system',
+        note: `Triggered automatically below ${Number(w.auto_topup.below || 10000).toLocaleString('en-IN')} credits`,
+      });
+    }
+    return e;
   }
   const short = (org, need) => `Not enough credits: this needs ${need.toLocaleString('en-IN')} and the workspace has ${view(org).balance.toLocaleString('en-IN')}. Buy credits to go on.`;
 
@@ -91,6 +124,16 @@ export function registerCredits({ on, json, fail, campaigns, agentByKey, orgOf, 
     json(res, 200, view(p.org));
   });
   on('PUT', '/api/orgs/:org/credits/auto-topup', ({ res, p, body }) => { wallet(p.org).auto_topup = { on: !!body.on, pack: body.pack || 'growth', below: Number(body.below) || 10000 }; json(res, 200, view(p.org)); });
+  on('PUT', '/api/orgs/:org/credits/caps', ({ res, p, body }) => {
+    const w = wallet(p.org);
+    if (body?.low_minutes_at !== undefined) w.low_at = Math.max(0, Number(body.low_minutes_at) || 0) * MINUTES_RATE;
+    else if (body?.low_at !== undefined) w.low_at = Math.max(0, Number(body.low_at) || 0);
+    w.caps = {
+      per_campaign_minutes: Math.max(0, Number(body?.per_campaign_minutes ?? w.caps?.per_campaign_minutes) || 0),
+      per_team_minutes: Math.max(0, Number(body?.per_team_minutes ?? w.caps?.per_team_minutes) || 0),
+    };
+    json(res, 200, view(p.org));
+  });
   on('POST', '/api/orgs/:org/credits/spend', ({ res, p, body }) => {
     const credits = Number(body.credits ?? price(body.kind));
     const e = spend(p.org, body.kind, body.label || body.kind, credits, body.ref);
