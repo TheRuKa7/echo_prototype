@@ -1,5 +1,6 @@
 import { Component, inject, computed, signal, effect, OnInit, OnDestroy } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet, Router, NavigationEnd } from '@angular/router';
+import { RoadmapBarComponent } from '../roadmap-bar/roadmap-bar.component';
 import { IconComponent } from '../icon/icon.component';
 import { HealthService } from '../../services/health.service';
 import { AuthService } from '../../services/auth.service';
@@ -40,7 +41,7 @@ const PAGE_NEED: [RegExp, string, string][] = [
 @Component({
   selector: 'app-shell',
   standalone: true,
-  imports: [RouterLink, RouterLinkActive, RouterOutlet, IconComponent, PreviewBarComponent, PreviewBlockedComponent],
+  imports: [RoadmapBarComponent, RouterLink, RouterLinkActive, RouterOutlet, IconComponent, PreviewBarComponent, PreviewBlockedComponent],
   host: { '(window:keydown.escape)': 'onEscape($event)' },
   template: `
     <div class="shell" [class.sb-pinned]="pinned()">
@@ -117,6 +118,7 @@ const PAGE_NEED: [RegExp, string, string][] = [
 
       <main id="main-content" class="main" tabindex="-1">
         <app-preview-bar [load]="loadPreview"></app-preview-bar>
+        <app-roadmap-bar></app-roadmap-bar>
         @if (previewAs() && !previewMe()) { } @else if (blockedPage(); as page) { <app-preview-blocked [page]="page"></app-preview-blocked> } @else { <router-outlet></router-outlet> }
       </main>
     </div>
