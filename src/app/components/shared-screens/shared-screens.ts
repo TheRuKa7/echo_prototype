@@ -33,11 +33,17 @@ export interface CampaignLine {
   call_goals_summary?: { positive: number; partial: number; negative: number };
   /** One campaign only: its sheet's columns and the agent's answers, for its table. */
   columns?: CampaignColumns;
+  /** 'hook' when another system started it. Scheduled hook runs are never grouped. */
+  source?: 'sheet' | 'hook';
+  hook_mode?: 'adhoc' | 'scheduled';
+  hook_requests?: { ref: string; at: string; request_id: string; accepted: number; rejected: { row: number; primary_id: string; reason: string }[] }[];
 }
 export interface CampaignRow { row: number; n: number; of: number; say: string; last?: string; state: string; state_label: string; saved_second: number | null; reason?: string; contact: string; phone: string; call_label?: string; primary_id?: string | null; answer?: Record<string, unknown> }
 export interface CampaignRows { rows: CampaignRow[]; counts: Record<string, number>; states: Record<string, string>; answer_fields?: string[] }
 export interface CampaignsSource {
-  list(p: { from: string | null; to: string | null; state: string; q: string; skip: number; limit: number }): Promise<{ rows: CampaignLine[]; total: number; running: number }>;
+  list(p: { from: string | null; to: string | null; state: string; q: string; skip: number; limit: number; source?: string }): Promise<{ rows: CampaignLine[]; total: number; running: number }>;
+  /** Campaigns can also be started by an agent's campaign hook: show the Source filter. */
+  hasHook?: boolean;
   get(id: string): Promise<CampaignLine>;
   stop(id: string): Promise<{ stopped: number }>;
   /** Resumes a campaign an alert paused. */
@@ -342,6 +348,7 @@ export class PreviewBlockedComponent {
     .cl-t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     .cl-t th { padding: 7px 10px; font-size: 11px; letter-spacing: .04em; background: var(--s-soft); white-space: nowrap; }
     .cl-t td { padding: 8px 10px; vertical-align: middle; white-space: nowrap; }
+    .cl-t tr.cl-sub td.cl-c-name { padding-left: 26px; }
     .cl-t .cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cl-t .cut-sm { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cl-t .s-chip { min-height: 20px; padding: 1px 7px; font-size: 11px; }
@@ -379,6 +386,7 @@ export class PreviewBlockedComponent {
       <div class="cl-bar">
         <div class="s-seg" role="group" aria-label="Created">@for (p of PERIODS; track p.key) { <button type="button" [class.on]="period() === p.key" (click)="period.set(p.key); reset()">{{ p.label }}</button> }</div>
         <div class="s-seg" role="group" aria-label="State">@for (st of STATES; track st.key) { <button type="button" [class.on]="state() === st.key" (click)="state.set(st.key); reset()">{{ st.label }}</button> }</div>
+        @if (source().hasHook) { <div class="s-seg" role="group" aria-label="Source">@for (s of SOURCES; track s.key) { <button type="button" [class.on]="from() === s.key" (click)="from.set(s.key); reset()">{{ s.label }}</button> }</div> }
         <input class="s-search" type="search" placeholder="Search file, agent, uploader" [value]="q()" (input)="setQ($any($event.target).value)" aria-label="Search campaigns">
         <button type="button" class="s-btn cl-fbtn" [class.on]="showFilters() || activeFilterCount() > 0" [attr.aria-expanded]="showFilters()" (click)="showFilters.set(!showFilters())">
           Filters
@@ -417,9 +425,21 @@ export class PreviewBlockedComponent {
               </tr>
             </thead>
             <tbody>
-              @for (c of filteredRows(); track c.campaign_id) {
-                <tr class="click" (click)="source().open(c)" tabindex="0" (keydown.enter)="source().open(c)" (keydown.space)="$event.preventDefault(); source().open(c)">
-                  <td class="cut cl-c-name" [title]="c.campaign"><b>{{ cleanTitle(c.campaign) }}</b></td>
+              @for (it of listed(); track it.key) {
+                @if (it.group; as g) {
+                <tr class="click" tabindex="0" [attr.aria-expanded]="expanded().has(it.key)" (click)="flip(it.key)" (keydown.enter)="flip(it.key)" (keydown.space)="$event.preventDefault(); flip(it.key)">
+                  <td class="cl-c-name"><span aria-hidden="true">{{ expanded().has(it.key) ? '▾' : '▸' }}</span> <b>{{ g.day }} · {{ g.count }} campaigns</b> <span class="s-chip">Hook</span></td>
+                  <td class="cut-sm cl-c-ag"><span class="cl-ag-d">{{ g.agent }}</span><span class="cl-mob-sub">{{ g.agent }} · {{ g.called }}/{{ g.planned }} called · {{ pct(g.rate) }}</span></td>
+                  <td class="cl-c-stat"><span class="s-chip" [style.--c]="color(g.running ? 'Running' : 'Completed')"><i></i>{{ g.running ? g.running + ' running' : 'Completed' }}</span></td>
+                  <td class="num cl-hide-m">{{ g.called }}/{{ g.planned }}</td>
+                  <td class="num cl-hide-m"><b>{{ pct(g.rate) }}</b> <small class="cl-cnt">({{ g.success }})</small></td>
+                  <td class="cl-hide-m">{{ when(g.started) }}</td>
+                  <td class="cl-c-acts"></td>
+                </tr>
+                } @else {
+                @let c = it.c!;
+                <tr class="click" [class.cl-sub]="it.sub" (click)="source().open(c)" tabindex="0" (keydown.enter)="source().open(c)" (keydown.space)="$event.preventDefault(); source().open(c)">
+                  <td class="cut cl-c-name" [title]="c.campaign"><b>{{ it.sub ? cleanTitle(c.campaign).replace(c.agent + ' · ', '') : cleanTitle(c.campaign) }}</b>@if (c.source === 'hook') { <span class="s-chip">Hook</span> }</td>
                   <td class="cut-sm cl-c-ag" [title]="c.agent">
                     <span class="cl-ag-d">{{ c.agent }}</span>
                     <span class="cl-mob-sub">{{ c.agent }} · {{ c.planned - c.not_finished }}/{{ c.planned }} called · {{ pct(c.success_rate) }}</span>
@@ -440,6 +460,7 @@ export class PreviewBlockedComponent {
                     }
                   </div></td>
                 </tr>
+                }
               }
             </tbody>
           </table>
@@ -515,13 +536,40 @@ export class CampaignsListComponent {
       return true;
     });
   });
+  protected readonly SOURCES = [{ key: '', label: 'All sources' }, { key: 'sheet', label: 'Sheet' }, { key: 'hook', label: 'Hook' }];
+  protected readonly from = signal('');
+  protected readonly expanded = signal<ReadonlySet<string>>(new Set<string>());
+  protected flip(key: string): void { const next = new Set(this.expanded()); if (!next.delete(key)) next.add(key); this.expanded.set(next); }
+  /** Ad hoc hook campaigns of one agent and day fold into one row, unless a search or column filter is looking for one of them. */
+  protected readonly listed = computed(() => {
+    const rows = this.filteredRows();
+    const searching = !!this.q().trim() || this.hasColFilters();
+    const day = (c: CampaignLine) => new Date(c.created_at || 0).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    const keyOf = (c: CampaignLine) => (!searching && c.source === 'hook' && c.hook_mode === 'adhoc' ? `g:${c.agent_key}:${day(c)}` : '');
+    const members = new Map<string, CampaignLine[]>();
+    for (const c of rows) { const k = keyOf(c); if (k) members.set(k, [...(members.get(k) ?? []), c]); }
+    const out: { key: string; c?: CampaignLine; sub?: boolean; group?: { agent: string; day: string; count: number; running: number; called: number; planned: number; success: number; rate: number | null; started: string | null } }[] = [];
+    const done = new Set<string>();
+    for (const c of rows) {
+      const k = keyOf(c); const mine = members.get(k);
+      if (!mine || mine.length < 2) { out.push({ key: c.campaign_id, c }); continue; }
+      if (done.has(k)) continue;
+      done.add(k);
+      const sum = (f: (x: CampaignLine) => number) => mine.reduce((n, x) => n + f(x), 0);
+      const success = sum((x) => x.success); const answered = sum((x) => x.answered);
+      out.push({ key: k, group: { agent: c.agent, day: day(c), count: mine.length, running: mine.filter((x) => x.status === 'Running').length,
+        called: sum((x) => x.planned - x.not_finished), planned: sum((x) => x.planned), success, rate: answered ? success / answered : null, started: c.started_at || c.created_at } });
+      if (this.expanded().has(k)) out.push(...mine.map((x) => ({ key: x.campaign_id, c: x, sub: true })));
+    }
+    return out;
+  });
   protected covTip(c: CampaignLine): string {
     return (c.stats ?? []).map((st) => `${st.label}: ${st.covered}/${st.total} covered · ${st.accepted} accepted`).join('\n') || 'No answer stats';
   }
   protected clearColFilters(): void { this.fCampaign.set(''); this.fAgent.set(''); this.fUploader.set(''); this.fStatus.set(''); this.fMinRate.set(''); this.fMinAvg.set(''); }
   protected setPageSize(n: number): void { this.pageSize.set(n || 25); this.page.set(0); }
   constructor() {
-    effect(() => { this.period(); this.state(); this.page(); this.pageSize(); untracked(() => this.load()); });
+    effect(() => { this.period(); this.state(); this.from(); this.page(); this.pageSize(); untracked(() => this.load()); });
     effect(() => { if (this.startOpen() && this.source().wizard) untracked(() => this.showNew.set(true)); });
   }
   protected openNew(): void { if (this.source().wizard) this.showNew.set(true); else this.source().newCampaign(); }
@@ -542,7 +590,7 @@ export class CampaignsListComponent {
     const my = ++this.seq; const days = CAMPAIGN_PERIODS.find((p) => p.key === this.period())?.days || 0;
     const from = days ? new Date(new Date().setHours(0, 0, 0, 0) - (days - 1) * 86400000).toISOString() : null;
     this.loading.set(true); this.error.set('');
-    try { const r = await this.source().list({ from, to: null, state: this.state(), q: this.q(), skip: this.page() * this.pageSize(), limit: this.pageSize() }); if (my !== this.seq) return; this.rows.set(r.rows); this.total.set(r.total); this.running.set(r.running); }
+    try { const r = await this.source().list({ from, to: null, state: this.state(), q: this.q(), source: this.from(), skip: this.page() * this.pageSize(), limit: this.pageSize() }); if (my !== this.seq) return; this.rows.set(r.rows); this.total.set(r.total); this.running.set(r.running); }
     catch { if (my === this.seq) this.error.set('Could not load campaigns.'); } finally { if (my === this.seq) this.loading.set(false); }
   }
   protected async results(c: CampaignLine): Promise<void> { save(await this.source().results(c.campaign_id), `${c.campaign.replace(/\.\w+$/, '').replace(/[^A-Za-z0-9_-]+/g, '_')}_results.xlsx`); }
@@ -598,7 +646,7 @@ export class CampaignsListComponent {
         <div class="s-head">
           <div>
             <h1 class="s-title">{{ cleanTitle(camp.campaign) }} <span class="s-chip" [style.--c]="color(camp.status)"><i></i>{{ camp.status }}</span></h1>
-            <p class="s-sub">{{ camp.agent }} · {{ camp.uploaded_by || '—' }} · {{ when(camp.created_at) }} · {{ camp.uploaded }} rows</p>
+            <p class="s-sub">{{ camp.agent }} · {{ camp.uploaded_by || '—' }} · {{ when(camp.created_at) }} · {{ camp.uploaded }} {{ camp.source === 'hook' ? 'contacts from ' + (camp.hook_requests?.length || 0) + (camp.hook_requests?.length === 1 ? ' request' : ' requests') : 'rows' }}</p>
           </div>
           <span class="s-grow"></span>
           @if (source().template) { <button need="campaigns:export" type="button" class="s-btn" (click)="downloadTemplate(camp)">Template (.xlsx)</button> }
@@ -708,8 +756,21 @@ export class CampaignsListComponent {
           <button type="button" role="tab" [class.on]="tab() === 'calls'" [attr.aria-selected]="tab() === 'calls'" (click)="tab.set('calls')">Calls</button>
           @if (rowData()?.rows?.length) { <button type="button" role="tab" [class.on]="tab() === 'rows'" [attr.aria-selected]="tab() === 'rows'" (click)="tab.set('rows')">Rows <span class="s-muted">{{ rowData()!.rows.length }}</span></button> }
           @if (source().outputPreview) { <button type="button" role="tab" [class.on]="tab() === 'output'" [attr.aria-selected]="tab() === 'output'" (click)="openOutputTab(camp.campaign_id)">Output</button> }
+          @if (camp.hook_requests?.length) { <button type="button" role="tab" [class.on]="tab() === 'requests'" [attr.aria-selected]="tab() === 'requests'" (click)="tab.set('requests')">Requests <span class="s-muted">{{ camp.hook_requests!.length }}</span></button> }
         </div>
-        @if (tab() === 'output') {
+        @if (tab() === 'requests') {
+          <div class="s-card s-scroll">
+            <table class="cl-t">
+              <thead><tr><th>Request ID</th><th>Received</th><th class="num">Accepted</th><th>Rejected and why</th></tr></thead>
+              <tbody>
+                @for (r of camp.hook_requests; track r.ref) {
+                  <tr><td>{{ r.request_id }}</td><td>{{ when(r.at) }}</td><td class="num">{{ r.accepted }}</td>
+                    <td>@for (x of r.rejected; track x.row) { <div>Row {{ x.row }} {{ x.primary_id }}: {{ x.reason }}</div> } @empty { <span class="s-muted">None</span> }</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else if (tab() === 'output') {
           <div class="s-card s-pad" style="gap:10px">
             <div class="cp-line" style="justify-content:space-between">
               <div class="s-seg" role="group" aria-label="Output format mode">
@@ -839,7 +900,7 @@ export class CampaignPageComponent {
   protected readonly error = signal('');
   protected readonly note = signal('');
   protected readonly askStop = signal(false);
-  protected readonly tab = signal<'calls' | 'rows' | 'output'>('calls');
+  protected readonly tab = signal<'calls' | 'rows' | 'output' | 'requests'>('calls');
   protected readonly outData = signal<any | null>(null);
   protected readonly outBusy = signal(false);
   protected readonly outMode = signal<'raw' | 'converted'>('raw');

@@ -32,6 +32,7 @@ function wizardSource(api: ApiService, router: Router): CampaignWizardSource {
 }
 function campaignsSource(api: ApiService, router: Router): CampaignsSource {
   return {
+    hasHook: true,
     list: (p) => api.reportCampaigns(p), get: (id) => api.reportCampaign(id), stop: (id) => api.stopReportCampaign(id), resume: (id) => api.resumeReportCampaign(id), pause: (id) => api.pauseReportCampaign(id), rows: (id) => api.campaignRows(id),
     results: (id, view, sheet) => api.campaignResults(id, view || 'converted', sheet),
     template: (id) => api.campaignTemplate(id),

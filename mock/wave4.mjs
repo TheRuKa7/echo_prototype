@@ -41,6 +41,11 @@ function auditStore(org = 'org_moglix') {
   return auditByOrg.get(k);
 }
 const AREA = [
+  [/\/campaign-hook\/replace-key$/, 'Agents', () => 'Replaced the campaign hook key'],
+  [/\/campaign-hook\/run-now$/, 'Campaigns', () => 'Ran waiting hook contacts now'],
+  [/\/campaign-hook\/discard$/, 'Campaigns', () => 'Discarded waiting hook contacts'],
+  [/\/campaign-hook$/, 'Agents', (b, m) => (m.method === 'POST' ? 'Generated a campaign hook' : typeof b.on === 'boolean' ? `Campaign hook ${b.on ? 'on' : 'off'}` : 'Changed the campaign hook schedule')],
+  [/\/report-emails$/, 'Agents', (b) => (b.add ? `Added report emails: ${b.add}` : b.remove ? `Removed report email ${b.remove}` : `Report emails ${b.on ? 'on' : 'off'}`)],
   [/\/follow-ups\/actions\/bulk$/, 'Action needed', (b) => `Bulk: ${b.action}${b.to ? ' to ' + b.to : ''} on ${(b.ids || []).length} rows`],
   [/\/follow-ups\/actions\/[^/]+$/, 'Action needed', (b, m) => `${b.action}${b.to ? ' to ' + b.to : ''}`],
   [/\/dnc\/remove$/, 'Do-not-call list', (b) => `Removed ${b.phone}: ${b.reason || ''}`],
@@ -78,7 +83,7 @@ const AREA = [
 /** The thing a request acted on, when it reads as a name (an agent key, a country, a number); '' for ids and verbs. */
 function targetOf(path) {
   const parts = decodeURIComponent(path).split('/').filter(Boolean);
-  const VERBS = new Set(['bulk', 'test', 'token', 'settings', 'security', 'alerts', 'dnc', 'remove', 'run', 'publish', 'draft', 'split', 'connect', 'disconnect', 'slots', 'start', 'reset', 'resume', 'stop', 'rerun', 'outcome', 'messages', 'delete-contact', 'actions', 'sso', 'scim', 'calling', 'report', 'reports', 'v1', 'api', 'new-campaign', 'listen', 'takeover', 'transfer', 'end']);
+  const VERBS = new Set(['bulk', 'test', 'token', 'settings', 'security', 'alerts', 'dnc', 'remove', 'run', 'publish', 'draft', 'split', 'connect', 'disconnect', 'slots', 'start', 'reset', 'resume', 'stop', 'rerun', 'outcome', 'messages', 'delete-contact', 'actions', 'sso', 'scim', 'calling', 'report', 'reports', 'v1', 'api', 'new-campaign', 'listen', 'takeover', 'transfer', 'end', 'campaign-hook', 'replace-key', 'run-now', 'discard', 'report-emails']);
   const t = [...parts].reverse().find((x) => !VERBS.has(x)) || '';
   return /[0-9a-f]{12,}|:|^[0-9a-f-]{20,}$/i.test(t) || t.length > 60 ? '' : t;
 }

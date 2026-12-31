@@ -5,7 +5,7 @@ import { filter, map } from 'rxjs';
 
 /**
  * Prototype only. The prototype shows the full vision; this strip tells developers which parts of a
- * screen have an open ticket in the next three sprints. Open tickets as of 29 Dec 2026, from the
+ * screen have an open ticket in the next three sprints. Open tickets as of 31 Dec 2026, from the
  * ECH board (S1 29 Dec to 11 Jan, S2 12 to 25 Jan, S3 from 26 Jan). Update it at each sprint change.
  */
 interface Item { sprint: 'S1' | 'S2' | 'S3'; key: string; what: string }
@@ -16,8 +16,8 @@ const SCREENS: Record<string, Item[]> = {
   overview: STATUS,
   calls: STATUS,
   metrics: [],
-  agents: [t('S1', 193, 'Input and output converters'), t('S2', 44, 'Webhooks'), t('S3', 30, 'Safe editing, versions, publish'), t('S3', 189, 'Supplier lookup by ID')],
-  campaigns: [t('S1', 28, 'Stop, pause, resume'), t('S1', 193, 'Converters'), t('S2', 181, 'Match sheet, preview lookups'), t('S3', 49, 'Calling hours'), t('S3', 61, 'PaaS OMT upload, group by supplier')],
+  agents: [t('S1', 193, 'Input and output converters'), t('S1', 260, 'Campaign hook'), t('S1', 261, 'Scheduled hook runs'), t('S1', 262, 'Report emails'), t('S2', 44, 'Webhooks'), t('S3', 30, 'Safe editing, versions, publish'), t('S3', 189, 'Supplier lookup by ID')],
+  campaigns: [t('S1', 28, 'Stop, pause, resume'), t('S1', 193, 'Converters'), t('S1', 260, 'Campaign hook'), t('S2', 181, 'Match sheet, preview lookups'), t('S3', 49, 'Calling hours'), t('S3', 61, 'PaaS OMT upload, group by supplier')],
   'follow-ups': [],
   team: [t('S1', 109, 'Workspace access 1/2'), t('S1', 205, 'Customer roles (4 in the ticket)'), t('S2', 110, 'Workspace access 2/2')],
   settings: [t('S1', 191, 'Plan and minutes'), t('S3', 49, 'Calling hours')],

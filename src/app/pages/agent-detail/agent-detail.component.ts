@@ -427,10 +427,13 @@ const TYPE_GLYPH: Record<string, string> = {
  * individual input/output extraction fields, and tool integrations
  * (Functions, Code Tools, Webhooks, and MCP servers).
  */
+import { IntegrationsDialogComponent, IntegrationTab } from '../../components/integrations/integrations-dialog.component';
+import { HookView } from '../../components/integrations/integrations.types';
+
 @Component({
   selector: 'app-agent-detail',
   standalone: true,
-  imports: [NeedDirective, EchoLoaderComponent, FormsModule, EnginePanelComponent, StatusPickerComponent, IconComponent, PromptPreviewComponent, ConfirmComponent, FieldEditModalComponent, ToolModalsComponent, SafetyPrivacyModalsComponent, GoalsModalComponent],
+  imports: [NeedDirective, EchoLoaderComponent, FormsModule, EnginePanelComponent, StatusPickerComponent, IconComponent, PromptPreviewComponent, ConfirmComponent, IntegrationsDialogComponent, FieldEditModalComponent, ToolModalsComponent, SafetyPrivacyModalsComponent, GoalsModalComponent],
   templateUrl: './agent-detail.component.html',
 })
 export class AgentDetailComponent implements OnInit, OnDestroy {
@@ -476,6 +479,13 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   toolPolicy = signal<ToolPolicy>(blankToolPolicy());
   /** Draft vs published versions from /api/report/versions. */
   versions = signal<any>(null);
+  /** Integrations dialog (campaign hook, report emails). Saved on its own, never with the agent. */
+  integrations = signal<IntegrationTab | null>(null);
+  hook = signal<HookView | null>(null);
+  openIntegrations(tab: IntegrationTab): void { this.closeNodeModal(); this.integrations.set(tab); }
+  private loadHook(): void {
+    this.api.campaignHook(this.key).then((h) => this.hook.set(h)).catch(() => this.hook.set(null));
+  }
   publishing = signal(false);
   /** Persona / schema simulations (ECH-150/157). */
   simOpen = signal(false);
@@ -2285,7 +2295,11 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
     this.route.paramMap.subscribe(params => {
       this.key = params.get('key') || '';
       this.closeNodeModal();
+      const link = this.route.snapshot.queryParamMap.get('integration');
+      this.integrations.set(link === 'hook' || link === 'emails' ? link : null);
+      this.hook.set(null);
       if (this.key) {
+        this.loadHook();
         this.restoreNode();
         this.load();
         this.loadGenerated();
@@ -2316,6 +2330,7 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   onKey(e: KeyboardEvent): void {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (this.dirty()) this.save(); }
     if (e.key === 'Escape') {
+      if (this.integrations()) return; // the dialog handles it
       if (this.postAddMenu()) { this.postAddMenu.set(false); return; }
       if (this.toolAddMenu()) { this.toolAddMenu.set(false); return; }
       if (this.addMenu()) { this.addMenu.set(null); return; }

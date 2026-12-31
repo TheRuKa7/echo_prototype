@@ -26,6 +26,7 @@
               <button need="agents:edit" type="button" class="btn" [disabled]="busy()" (click)="save()">{{ busy() ? 'Saving…' : 'Save' }}</button>
               <button type="button" class="btn btn-ghost" [disabled]="busy()" (click)="discard()">Discard</button>
             }
+            <button type="button" class="btn" (click)="openIntegrations('hook')"><app-icon name="webhook" [size]="14"></app-icon> Integrations</button>
             <button need="agents:edit" type="button" class="btn retell-publish" [disabled]="publishing() || busy()" (click)="publishAndSync()" title="Go live and sync results">
               {{ publishing() ? '…' : 'Publish' }}
             </button>
@@ -52,6 +53,11 @@
         <div class="rw-stage">
           <div class="rw-canvas rw-fit" role="list" aria-label="Call flow" tabindex="0" (keydown)="nodeKeys($event)">
             <div class="rw-col rw-col-entry" role="listitem">
+              <button type="button" class="rw-pill-node rw-dial-pill" [class.on]="integrations() === 'hook'" (click)="openIntegrations('hook')" title="Campaign hook: your system starts calls" aria-label="Campaign hook">
+                <span class="rw-pill-top"><app-icon name="webhook" [size]="13"></app-icon> <span>Campaign hook</span></span>
+                <small class="rw-pill-sub">{{ hook()?.pill || 'Off' }}</small>
+                @if (hook()?.problem) { <span class="tag warn">Needs attention</span> }
+              </button>
               <button type="button" class="rw-pill-node rw-dial-pill" [class.on]="selectedNode() === 'dial' || activeModal() === 'dial'" (click)="openNodeModal('dial')" title="Calling flow, phone number & retry rules" aria-label="Dial in/out">
                 <span class="rw-pill-top"><app-icon name="phone" [size]="13"></app-icon> <span>Dial in/out</span></span>
                 <small class="rw-pill-sub">{{ settings().ozonetel_campaign || 'Pick a line' }}</small>
@@ -2165,3 +2171,7 @@
   }
 }
 @if (toast()) { <div class="toast" role="status">{{ toast() }}</div> }
+  @if (integrations(); as tab) {
+    <app-integrations-dialog [agentKey]="key" [tab]="tab" (tabChange)="integrations.set($event)" [published]="versions() === null || versions().published !== null"
+      (hookChanged)="hook.set($event)" (publish)="integrations.set(null); publishAndSync()" (closed)="integrations.set(null)"></app-integrations-dialog>
+  }

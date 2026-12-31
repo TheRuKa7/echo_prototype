@@ -168,6 +168,10 @@ export const ENDPOINTS = {
   },
   numbersAvailable: '/api/numbers/available',
 
+  /** Campaign hook and report emails of an agent (ECH-260 to 262). `tail` is '' or '/test', '/run-now'... */
+  agentHook: (key: string, tail = '') => `/api/agents/${seg(key)}/campaign-hook${tail}`,
+  reportEmails: (key: string, tail = '') => `/api/agents/${seg(key)}/report-emails${tail}`,
+
   campaigns: {
     list: '/api/campaigns',
     create: '/api/campaigns',

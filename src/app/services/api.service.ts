@@ -11,6 +11,8 @@ import { API_BASE, ENDPOINTS, WEBRTC_BASE } from '../core/endpoints';
  * both backends verify it the same way — plus the current org id, which
  * voxlix-backend simply ignores since it has no tenant concept of its own.
  */
+import type { HookView, ReportEmailsView } from '../components/integrations/integrations.types';
+
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   private auth = inject(AuthService);
@@ -100,6 +102,14 @@ export class ApiService {
   /** Every org the signed-in user belongs to — how the app discovers which one(s) to offer. */
   me(): Promise<Me> {
     return this.getJSON(ENDPOINTS.me);
+  }
+
+  // ── Campaign hook and report emails ─────────────────────────────────────────
+  campaignHook(key: string, tail = '', method = 'GET', payload?: any): Promise<HookView> {
+    return method === 'GET' ? this.getJSON(ENDPOINTS.agentHook(key, tail)) : this.sendJSON(ENDPOINTS.agentHook(key, tail), method, payload ?? {});
+  }
+  reportEmails(key: string, tail = '', method = 'GET', payload?: any): Promise<ReportEmailsView> {
+    return method === 'GET' ? this.getJSON(ENDPOINTS.reportEmails(key, tail)) : this.sendJSON(ENDPOINTS.reportEmails(key, tail), method, payload ?? {});
   }
 
   // ── Org admin: users & groups ────────────────────────────────────────────────
@@ -198,8 +208,8 @@ export class ApiService {
   followChecklist(show: string, kind: string): Promise<any> { return this.getJSON('/api/report/follow-ups/checklist', { show, kind }); }
   async followChecklistExport(show: string, kind: string): Promise<Blob> { const r = await fetch(this.apiUrl('/api/report/follow-ups/export.xlsx', { show, kind })); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); }
   // ── Shared screens: campaigns, follow ups, new campaign ──
-  reportCampaigns(p: { from: string | null; to: string | null; state: string; q: string; skip: number; limit: number }): Promise<any> {
-    return this.getJSON('/api/report/campaigns', { from: p.from || '', to: p.to || '', state: p.state, q: p.q, skip: String(p.skip), limit: String(p.limit) });
+  reportCampaigns(p: { from: string | null; to: string | null; state: string; q: string; skip: number; limit: number; source?: string }): Promise<any> {
+    return this.getJSON('/api/report/campaigns', { from: p.from || '', to: p.to || '', state: p.state, q: p.q, source: p.source || '', skip: String(p.skip), limit: String(p.limit) });
   }
   reportCampaign(id: string): Promise<any> { return this.getJSON(`/api/report/campaigns/${encodeURIComponent(id)}`); }
   stopReportCampaign(id: string): Promise<any> { return this.sendJSON(`/api/report/campaigns/${encodeURIComponent(id)}/stop`, 'POST'); }

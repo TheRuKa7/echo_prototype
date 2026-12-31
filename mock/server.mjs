@@ -24,6 +24,7 @@ import { defaultGoalConfig, evaluateCallGoals, evaluateCampaignGoals } from './g
 /** Number columns of a row's upload, for counting by POs, items and other per-agent stats. */
 const numbersOf = (ctx) => Object.fromEntries(Object.entries(ctx || {}).filter(([, v]) => v !== '' && v != null && typeof v !== 'object' && !isNaN(Number(v))).map(([k, v]) => [k, Number(v)]));
 import { registerCredits } from './credits.mjs';
+import { registerHooks } from './hooks.mjs';
 import { registerBuilder, readTable } from './builder.mjs';
 import { PEOPLE, auditRequest, auditView, AUDIT_COLUMNS, securityView, saveSecurity, testSso, newScimToken, deleteContact, isDeleted, supplierView } from './wave4.mjs';
 import { accessView, accessCreate, accessUpdate, accessRemove, accessActorFor, accessMe, setPreview, previewBlock, previewShape, seesCampaign, claimCampaign } from './access.mjs';
@@ -2295,10 +2296,15 @@ function campaignGoalsPayload(cObj) {
 const campaignScope = (q) => ({ from: q.get('from') || null, to: q.get('to') || null, state: q.get('state') || 'all', q: q.get('q') || '' });
 on('GET', '/api/report/campaigns', async ({ res, q }) => {
   await releaseDue();
+  hookApi.tick();
   const org = orgOf(q);
   const all = reportRows(org); const metas = statsByAgent(echoAgentsMeta(org));
-  const list = filterCampaigns(campaignSummaries(all), campaignScope(q)).map((c) => ({
+  const sourceOf = (c) => (campaignById(c.campaign_id)?.hook ? 'hook' : 'sheet');
+  const wanted = q.get('source') || '';
+  const list = filterCampaigns(campaignSummaries(all), campaignScope(q)).filter((c) => !wanted || sourceOf(c) === wanted).map((c) => ({
     ...c,
+    source: sourceOf(c),
+    hook_mode: campaignById(c.campaign_id)?.hook?.mode,
     stats: campaignStats(all.filter((r) => r.campaign_id === c.campaign_id), metas.find((m) => m.agent === c.agent_key)?.stats || []),
     ...campaignGoalsPayload(campaignById(c.campaign_id)),
   }));
@@ -2311,6 +2317,7 @@ on('GET', '/api/report/campaigns/:id', ({ res, p, q }) => {
   c ? json(res, 200, {
     ...c,
     ...campaignGoalsPayload(cObj),
+    ...(cObj?.hook ? { source: 'hook', hook_requests: hookApi.requestsOf(cObj) } : {}),
     stopped_by: cObj?.stopped_by || null,
     stopped_at: cObj?.stopped_at || null,
     columns: campaignColumns(rows.filter((r) => r.campaign_id === p.id)),
@@ -3595,6 +3602,7 @@ fillFromTranscripts();
 const credits = registerCredits({ on, json, fail, campaigns, agentByKey, orgOf, nowIso, rowStates, planOf, who: () => signedInEmail, isPlatformAdmin: () => (me() ? !!me().platform_admin : true) });
 registerBuilder({ on, json, fail, file, multipart, agents, agentByKey, agentDefaults, orgOf, nowIso, who: () => signedInEmail, credits, pushAgent: (a) => pushAgent(a),
   flowsOf: (org) => OZN_CAMPAIGNS.filter((f) => f.org_id === org && f.enabled && f.direction !== 'inbound'), syncTargets });
+const hookApi = registerHooks({ on, json, fail, agents, agentByKey, campaigns, orgOf, credits, uniqueName, claimCampaign, dialCampaign, groupRows, fileRow, contactFrom, markRepeats, simulate, record, answersFor: schemaOutputsFor, who: () => signedInEmail });
 registerReports({ on, json, file, fail, campaigns, agents, agentByKey, users, orgOf, nowIso, rowStates, skippedRows: (c) => (c.skipped_rows || []).map((s) => ({ ...s, say: sayRow(agentByKey(c.agent), s.values) })),
   isDialled: (c, r) => !(r.status === 'input_validation_failed' || r.reason === 'data_validation_failed' || r.reason === 'duplicate_row' || !agentByKey(c.agent)?.ozonetel_campaign) && !!(r.attempts_detail?.length || ATTEMPTED.has(r.status)),
   isReached: (r) => (r.attempts_detail || []).some((a) => a.stream?.connected || a.mapped?.result === 'technical_drop') || HAS_CALL.has(r.status),
