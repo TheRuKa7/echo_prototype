@@ -10,25 +10,24 @@ import { ReportEmailsView } from './integrations.types';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [PANEL_CSS + `
+    .head { display: flex; align-items: center; gap: 14px; }
+    .chips { max-height: 132px; overflow-y: auto; align-content: flex-start; }
+    :host { padding-bottom: 16px; }
     .chip { display: inline-flex; align-items: center; gap: 4px; }
     .chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; padding: 0 2px; }
   `],
   template: `
-    @if (error()) { <div class="note bad" role="alert">{{ error() }}</div> }
-    @if (note()) { <p class="muted" role="status">{{ note() }}</p> }
     @if (view(); as v) {
-      <div class="row">
-        <span class="tag" [class.ok]="v.on" [class.muted]="!v.on">{{ v.on ? 'On' : 'Off' }}</span>
-        <h3>Report emails</h3>
-        <span class="grow"></span>
+      <div class="box head">
         @if (canEdit()) { <label class="switch" title="Turn report emails on or off"><input type="checkbox" [checked]="v.on" (change)="save({ on: $any($event.target).checked })" aria-label="Report emails on" /><i></i></label> }
+        @else { <span class="tag" [class.ok]="v.on" [class.muted]="!v.on">{{ v.on ? 'On' : 'Off' }}</span> }
+        <div><h3>{{ v.on ? 'Report emails are on' : 'Report emails are off' }}</h3><p class="muted">Yesterday's results, every morning after a campaign runs.</p></div>
       </div>
-      <p class="muted">Get yesterday's results every morning after a campaign runs.</p>
 
       <section class="box">
         <div class="row"><h4>Send to</h4><span class="grow"></span><span class="muted">{{ v.emails.length }} of {{ v.max }}</span></div>
         @if (v.emails.length) {
-          <div class="row">
+          <div class="row chips">
             @for (e of v.emails; track e) {
               <span class="tag chip">{{ e }} @if (canEdit()) { <button type="button" [attr.aria-label]="'Remove ' + e" (click)="save({ remove: e })">×</button> }</span>
             }
@@ -98,8 +97,8 @@ export class ReportEmailsPanelComponent implements OnInit {
   readonly agentKey = input.required<string>();
   private readonly api = inject(ApiService);
   protected readonly view = signal<ReportEmailsView | null>(null);
-  protected readonly error = signal('');
-  protected readonly note = signal('');
+  readonly error = signal('');
+  readonly note = signal('');
   protected readonly preview = signal(false);
   protected readonly canEdit = () => previewCan('agents:edit');
 

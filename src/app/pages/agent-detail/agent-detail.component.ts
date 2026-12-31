@@ -483,6 +483,11 @@ export class AgentDetailComponent implements OnInit, OnDestroy {
   integrations = signal<IntegrationTab | null>(null);
   hook = signal<HookView | null>(null);
   openIntegrations(tab: IntegrationTab): void { this.closeNodeModal(); this.integrations.set(tab); }
+  closeIntegrations(): void {
+    this.integrations.set(null);
+    // Drop ?integration= so a reload does not open the dialog again.
+    if (this.route.snapshot.queryParamMap.has('integration')) void this.router.navigate([], { relativeTo: this.route, queryParams: { integration: null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
   private loadHook(): void {
     this.api.campaignHook(this.key).then((h) => this.hook.set(h)).catch(() => this.hook.set(null));
   }

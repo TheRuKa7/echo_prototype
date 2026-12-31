@@ -54,7 +54,7 @@
           <div class="rw-canvas rw-fit" role="list" aria-label="Call flow" tabindex="0" (keydown)="nodeKeys($event)">
             <div class="rw-col rw-col-entry" role="listitem">
               <button type="button" class="rw-pill-node rw-dial-pill" [class.on]="integrations() === 'hook'" (click)="openIntegrations('hook')" title="Campaign hook: your system starts calls" aria-label="Campaign hook">
-                <span class="rw-pill-top"><app-icon name="webhook" [size]="13"></app-icon> <span>Campaign hook</span></span>
+                <span class="rw-pill-top">Campaign hook</span>
                 <small class="rw-pill-sub">{{ hook()?.pill || 'Off' }}</small>
                 @if (hook()?.problem) { <span class="tag warn">Needs attention</span> }
               </button>
@@ -2173,5 +2173,5 @@
 @if (toast()) { <div class="toast" role="status">{{ toast() }}</div> }
   @if (integrations(); as tab) {
     <app-integrations-dialog [agentKey]="key" [tab]="tab" (tabChange)="integrations.set($event)" [published]="versions() === null || versions().published !== null"
-      (hookChanged)="hook.set($event)" (publish)="integrations.set(null); publishAndSync()" (closed)="integrations.set(null)"></app-integrations-dialog>
+      (hookChanged)="hook.set($event)" (publish)="integrations.set(null); publishAndSync()" (closed)="closeIntegrations()"></app-integrations-dialog>
   }

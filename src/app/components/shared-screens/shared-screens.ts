@@ -349,6 +349,9 @@ export class PreviewBlockedComponent {
     .cl-t th { padding: 7px 10px; font-size: 11px; letter-spacing: .04em; background: var(--s-soft); white-space: nowrap; }
     .cl-t td { padding: 8px 10px; vertical-align: middle; white-space: nowrap; }
     .cl-t tr.cl-sub td.cl-c-name { padding-left: 26px; }
+    .cl-nm { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .cl-nm b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .cl-nm .s-chip { flex: none; }
     .cl-t .cut { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cl-t .cut-sm { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cl-t .s-chip { min-height: 20px; padding: 1px 7px; font-size: 11px; }
@@ -439,7 +442,7 @@ export class PreviewBlockedComponent {
                 } @else {
                 @let c = it.c!;
                 <tr class="click" [class.cl-sub]="it.sub" (click)="source().open(c)" tabindex="0" (keydown.enter)="source().open(c)" (keydown.space)="$event.preventDefault(); source().open(c)">
-                  <td class="cut cl-c-name" [title]="c.campaign"><b>{{ it.sub ? cleanTitle(c.campaign).replace(c.agent + ' · ', '') : cleanTitle(c.campaign) }}</b>@if (c.source === 'hook') { <span class="s-chip">Hook</span> }</td>
+                  <td class="cut cl-c-name" [title]="c.campaign"><span class="cl-nm"><b>{{ it.sub ? cleanTitle(c.campaign).replace(c.agent + ' · ', '') : cleanTitle(c.campaign) }}</b>@if (c.source === 'hook') { <span class="s-chip">Hook</span> }</span></td>
                   <td class="cut-sm cl-c-ag" [title]="c.agent">
                     <span class="cl-ag-d">{{ c.agent }}</span>
                     <span class="cl-mob-sub">{{ c.agent }} · {{ c.planned - c.not_finished }}/{{ c.planned }} called · {{ pct(c.success_rate) }}</span>
@@ -765,7 +768,7 @@ export class CampaignsListComponent {
               <tbody>
                 @for (r of camp.hook_requests; track r.ref) {
                   <tr><td>{{ r.request_id }}</td><td>{{ when(r.at) }}</td><td class="num">{{ r.accepted }}</td>
-                    <td>@for (x of r.rejected; track x.row) { <div>Row {{ x.row }} {{ x.primary_id }}: {{ x.reason }}</div> } @empty { <span class="s-muted">None</span> }</td></tr>
+                    <td>@for (x of r.rejected; track x.row) { <div>Row {{ x.row }}{{ x.primary_id ? ' (' + x.primary_id + ')' : '' }}: {{ x.reason }}</div> } @empty { <span class="s-muted">None</span> }</td></tr>
                 }
               </tbody>
             </table>
